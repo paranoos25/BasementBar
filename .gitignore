@@ -1,14 +1,14 @@
-# Ignore the live database and WAL files
+# Live database and SQLite WAL files
 bar_pos.db
 bar_pos.db-wal
 bar_pos.db-shm
 *.db
 
-# Ignore Python virtual environment and cache
+# Python environment & cache
 venv/
 __pycache__/
 *.pyc
 
-# Ignore environment variables and temporary files
+# Secrets & temporary installers
 .env
 *.rpm
