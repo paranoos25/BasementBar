@@ -115,6 +115,18 @@
                 <option value="off">🌐 Tunnel: OFF</option>
             </select>
 
+            <select id="reset-hour-select" onchange="updateResetHour(this.value)" class="bg-gray-900 text-white px-2.5 py-2 rounded-lg border border-gray-600 font-bold focus:outline-none text-sm cursor-pointer" title="Daily dashboard reset time (Eastern Time)">
+                <option value="0">🕛 Reset: 12 AM ET</option>
+                <option value="2">🕑 Reset: 2 AM ET</option>
+                <option value="3">🕒 Reset: 3 AM ET</option>
+                <option value="4">🕓 Reset: 4 AM ET</option>
+                <option value="5">🕔 Reset: 5 AM ET</option>
+                <option value="6">🕕 Reset: 6 AM ET</option>
+                <option value="8">🕗 Reset: 8 AM ET</option>
+                <option value="12">🕛 Reset: 12 PM ET</option>
+            </select>
+            <button id="new-session-btn" onclick="resetTonightSession()" class="bg-amber-700 hover:bg-amber-600 text-white px-3 py-2 rounded-lg font-bold transition shadow-sm border border-amber-500 text-sm" title="Start a fresh Tonight session on the TV without deleting any order history">🔄 New Session</button>
+
             <div class="hidden xl:block h-6 w-px bg-gray-600 mx-0.5"></div>
 
             <select id="sound-selector" onchange="localStorage.setItem('bar_sound_pref', this.value); if(isSoundOn) playNotification();" class="bg-gray-900 text-white px-2.5 py-2 rounded-lg border border-gray-600 font-bold focus:outline-none text-sm cursor-pointer shadow-sm w-40">
@@ -688,6 +700,51 @@
                 headers: {'Content-Type': 'application/json'},
                 body: JSON.stringify(payload)
             }).then(() => loadDashboardData());
+        }
+
+        function loadSessionSettings() {
+            fetch('/api/settings/session').then(r => r.json()).then(data => {
+                const sel = document.getElementById('reset-hour-select');
+                if (sel && data.daily_reset_hour !== undefined) {
+                    const hr = String(data.daily_reset_hour);
+                    if (!Array.from(sel.options).some(o => o.value === hr)) {
+                        const opt = document.createElement('option');
+                        opt.value = hr;
+                        const h12 = data.daily_reset_hour % 12 === 0 ? 12 : data.daily_reset_hour % 12;
+                        const ampm = data.daily_reset_hour < 12 ? 'AM' : 'PM';
+                        opt.text = `🕒 Reset: ${h12} ${ampm} ET`;
+                        sel.appendChild(opt);
+                    }
+                    sel.value = hr;
+                }
+                const btn = document.getElementById('new-session-btn');
+                if (btn && data.effective_start_local) {
+                    btn.title = `Current session started: ${data.effective_start_local}. Click to start a fresh Tonight session without deleting order history.`;
+                }
+            }).catch(() => {});
+        }
+
+        function updateResetHour(val) {
+            fetch('/api/settings/session', {
+                method: 'PUT',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({ daily_reset_hour: parseInt(val) })
+            }).then(r => r.json()).then(data => {
+                loadSessionSettings();
+                loadDashboardData();
+            });
+        }
+
+        function resetTonightSession() {
+            if (confirm("Start a fresh session?\n\nThis clears Tonight's Tab, The Liquid Diet, Tonight's Awards, and today's rejected orders on the TV dashboard.\n\nAll-Time stats, guest history, and the Keg Graveyard stay 100% intact.")) {
+                fetch('/api/settings/session/reset', { method: 'POST' })
+                    .then(r => r.json())
+                    .then(data => {
+                        loadSessionSettings();
+                        loadDashboardData();
+                        alert(`🔄 Fresh session started! (Tracking Tonight's stats from ${data.effective_start_local})`);
+                    });
+            }
         }
 
         function loadDailyCode() {
@@ -2291,6 +2348,7 @@
 
         loadThemeSetting();
         loadStatusToggles();
+        loadSessionSettings();
         loadDailyCode();
         loadSpecialsTitle();
         loadDashboardData();

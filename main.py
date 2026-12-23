@@ -173,6 +173,8 @@ def init_db():
         "tunnel_mode": "auto",
         "specials_title": default_title,
         "theme_mode": default_theme,
+        "daily_reset_hour": "5",
+        "session_reset_at": "",
     }
     for k, v in defaults.items():
         cursor.execute("INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)", (k, v))
@@ -414,6 +416,10 @@ class ManualKegRequest(BaseModel):
     source_custom_item: Optional[str] = None
 
 
+class SessionSettingsRequest(BaseModel):
+    daily_reset_hour: int
+
+
 # --- HTML & Static File Routes ---
 @app.get("/")
 def serve_phone_menu():
@@ -585,6 +591,83 @@ def set_theme_setting(req: ThemeModeRequest, user: str = Depends(verify_bartende
     conn.commit()
     conn.close()
     return {"status": "success", "theme": clean}
+
+
+# --- Bar Day & Session Reset Helpers (America/New_York) ---
+BAR_TZ = ZoneInfo("America/New_York")
+UTC_TZ = ZoneInfo("UTC")
+
+
+def _get_session_info(cursor, now_utc: Optional[datetime] = None):
+    raw_hour = get_setting(cursor, "daily_reset_hour", "5")
+    try:
+        reset_hour = int(raw_hour)
+        if not (0 <= reset_hour <= 23):
+            reset_hour = 5
+    except (ValueError, TypeError):
+        reset_hour = 5
+
+    now_local = (now_utc.astimezone(BAR_TZ) if now_utc else datetime.now(BAR_TZ))
+    cutoff_today = now_local.replace(hour=reset_hour, minute=0, second=0, microsecond=0)
+    bar_day_start_local = cutoff_today if now_local >= cutoff_today else (cutoff_today - timedelta(days=1))
+    bar_day_start_utc = bar_day_start_local.astimezone(UTC_TZ).strftime("%Y-%m-%d %H:%M:%S")
+
+    manual_reset_utc = get_setting(cursor, "session_reset_at", "").strip()
+    is_manual = False
+    effective_start_utc = bar_day_start_utc
+    effective_start_local_dt = bar_day_start_local
+
+    if manual_reset_utc and len(manual_reset_utc) >= 19 and manual_reset_utc > bar_day_start_utc:
+        try:
+            manual_dt = datetime.strptime(manual_reset_utc[:19], "%Y-%m-%d %H:%M:%S").replace(tzinfo=UTC_TZ)
+            effective_start_utc = manual_reset_utc[:19]
+            effective_start_local_dt = manual_dt.astimezone(BAR_TZ)
+            is_manual = True
+        except ValueError:
+            pass
+
+    effective_label = effective_start_local_dt.strftime("%b %d, %I:%M %p %Z").replace(" 0", " ")
+    return {
+        "daily_reset_hour": reset_hour,
+        "bar_day_start_utc": bar_day_start_utc,
+        "session_reset_at": manual_reset_utc or None,
+        "effective_start_utc": effective_start_utc,
+        "effective_start_local": effective_label,
+        "is_manual_session": is_manual,
+    }
+
+
+@app.get("/api/settings/session")
+def get_session_settings():
+    conn = get_db()
+    info = _get_session_info(conn.cursor())
+    conn.close()
+    return info
+
+
+@app.put("/api/settings/session")
+def update_session_settings(req: SessionSettingsRequest, user: str = Depends(verify_bartender)):
+    if not (0 <= req.daily_reset_hour <= 23):
+        raise HTTPException(status_code=400, detail="Reset hour must be between 0 and 23")
+    conn = get_db()
+    cursor = conn.cursor()
+    set_setting(cursor, "daily_reset_hour", str(req.daily_reset_hour))
+    conn.commit()
+    info = _get_session_info(cursor)
+    conn.close()
+    return {"status": "success", **info}
+
+
+@app.post("/api/settings/session/reset")
+def reset_tonight_session(user: str = Depends(verify_bartender)):
+    now_utc_str = datetime.now(UTC_TZ).strftime("%Y-%m-%d %H:%M:%S")
+    conn = get_db()
+    cursor = conn.cursor()
+    set_setting(cursor, "session_reset_at", now_utc_str)
+    conn.commit()
+    info = _get_session_info(cursor)
+    conn.close()
+    return {"status": "success", **info}
 
 
 # --- Keg Helper Utilities ---
@@ -1707,10 +1790,11 @@ def get_guest_history(device_id: str, guest_name: Optional[str] = None, date: Op
     loc = loc or "Local"
     ua = ua or "Unknown Device"
 
+    session_start_utc = _get_session_info(cursor)["effective_start_utc"]
     cursor.execute(
         "SELECT COUNT(*) FROM orders WHERE guest_id = ? AND status != 'rejected' "
-        "AND DATE(timestamp, 'localtime') = DATE('now', 'localtime')",
-        (guest_id,),
+        "AND timestamp >= ?",
+        (guest_id, session_start_utc),
     )
     today_count = cursor.fetchone()[0]
 
@@ -1810,14 +1894,16 @@ def delete_guest(device_id: str, user: str = Depends(verify_bartender)):
 def get_stats():
     conn = get_db()
     cursor = conn.cursor()
+    session_start_utc = _get_session_info(cursor)["effective_start_utc"]
 
     cursor.execute(
         """
         SELECT guests.name, COUNT(orders.id) as count
         FROM orders LEFT JOIN guests ON orders.guest_id = guests.id
-        WHERE orders.status != 'rejected' AND DATE(orders.timestamp, 'localtime') = DATE('now', 'localtime')
+        WHERE orders.status != 'rejected' AND orders.timestamp >= ?
         GROUP BY guests.id ORDER BY count DESC LIMIT 5
-        """
+        """,
+        (session_start_utc,),
     )
     tonight = [{"name": row[0], "count": row[1]} for row in cursor.fetchall()]
 
@@ -1850,8 +1936,9 @@ def get_stats():
         SELECT guests.name, orders.reject_reason
         FROM orders JOIN guests ON orders.guest_id = guests.id
         WHERE orders.status = 'rejected' AND orders.reject_reason IS NOT NULL AND orders.reject_reason != ''
-          AND DATE(orders.timestamp, 'localtime') = DATE('now', 'localtime')
-        """
+          AND orders.timestamp >= ?
+        """,
+        (session_start_utc,),
     )
     rejects = [{"name": r[0], "reason": r[1]} for r in cursor.fetchall()]
 
@@ -1859,12 +1946,13 @@ def get_stats():
         """
         SELECT guests.name, COALESCE(orders.custom_abv, orders.abv_snapshot, menu.abv),
                COALESCE(orders.custom_calories, orders.calories_snapshot, menu.calories),
-               strftime('%Y-%m-%d %H:%M:%S', orders.timestamp, 'localtime'), orders.custom_item
+               orders.timestamp, orders.custom_item
         FROM orders JOIN guests ON orders.guest_id = guests.id
         LEFT JOIN menu ON orders.menu_id = menu.id
-        WHERE orders.status != 'rejected' AND DATE(orders.timestamp, 'localtime') = DATE('now', 'localtime')
+        WHERE orders.status != 'rejected' AND orders.timestamp >= ?
         ORDER BY orders.timestamp ASC
-        """
+        """,
+        (session_start_utc,),
     )
     tonight_orders = cursor.fetchall()
 
