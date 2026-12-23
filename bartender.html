@@ -81,6 +81,10 @@
                     📦 Menu & Inventory
                     <span id="nav-menu-count" class="bg-gray-800 text-gray-300 text-xs px-2 py-0.5 rounded-full border border-gray-700">0</span>
                 </button>
+                <button id="tab-btn-graveyard" onclick="switchTab('graveyard')" class="px-4 py-1.5 rounded-lg font-bold text-sm transition text-gray-400 hover:text-white flex items-center gap-2">
+                    🪦 Keg Graveyard
+                    <span id="nav-graveyard-count" class="bg-gray-800 text-gray-300 text-xs px-2 py-0.5 rounded-full border border-gray-700">0</span>
+                </button>
             </div>
 
             <span id="tunnel-badge" class="text-xs px-3 py-1 rounded-full bg-gray-900 text-gray-400 border border-gray-600 shadow-sm">🌐 Checking...</span>
@@ -227,6 +231,12 @@
                     <span id="form-mode-title" class="text-sm font-black uppercase tracking-wider text-blue-400">Add New Drink</span>
                     <button onclick="closeDrinkForm()" class="text-xs text-gray-400 hover:text-white px-2 py-0.5 rounded bg-gray-800 border border-gray-700">✕ Cancel</button>
                 </div>
+
+                <!-- Helpful tip when editing an active Draft keg -->
+                <div id="draft-edit-keg-tip" class="hidden items-center justify-between gap-3 bg-amber-950/60 border border-amber-500/60 px-3 py-2 rounded-lg text-xs text-amber-200">
+                    <span>💡 Putting on a new keg? Use <strong>Swap Keg</strong> to log this keg in the <strong>🪦 Keg Graveyard</strong> and preserve all past pour stats!</span>
+                    <button type="button" onclick="jumpFromEditToSwap()" class="bg-amber-600 hover:bg-amber-500 text-white px-3 py-1 rounded-lg font-bold whitespace-nowrap transition shadow">🔄 Swap Keg Instead</button>
+                </div>
                 
                 <!-- Row 1: Name, Category, Container, Lookup -->
                 <div class="grid grid-cols-1 md:grid-cols-12 gap-3">
@@ -283,6 +293,279 @@
         </div>
     </div>
 
+    <!-- ========================================== -->
+    <!-- TAB 3: KEG GRAVEYARD (PAST KEGS & STATS)   -->
+    <!-- ========================================== -->
+    <div id="view-graveyard" class="hidden flex-1 min-h-0 flex-col overflow-hidden">
+        <div class="p-5 rounded-2xl flex-1 flex flex-col overflow-hidden shadow-lg themed-panel">
+            <!-- Header & Search -->
+            <div class="flex flex-wrap justify-between items-center gap-3 border-b border-gray-700/50 pb-4 mb-4 shrink-0">
+                <div class="flex flex-wrap items-center gap-3">
+                    <h2 class="text-2xl font-bold themed-title-3 drop-shadow-md">🪦 Keg Graveyard</h2>
+                    <button onclick="openLogPastKegModal()" class="bg-amber-600 hover:bg-amber-500 text-white px-4 py-2 rounded-xl text-sm font-bold transition shadow-md flex items-center gap-1.5">
+                        ➕ Log Past Keg
+                    </button>
+                    <span class="text-xs text-gray-400 hidden xl:inline">Every keg ever kicked in the basement — preserved forever.</span>
+                </div>
+                <input type="text" id="graveyard-search" oninput="renderKegGraveyard()" placeholder="Search past kegs or drinkers..." class="bg-gray-900 text-white px-3 py-2 rounded-xl text-sm border border-gray-600 focus:outline-none focus:border-blue-500 w-56 sm:w-64">
+            </div>
+
+            <!-- Summary Stat Strip -->
+            <div id="graveyard-summary" class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-4 shrink-0"></div>
+
+            <!-- Graveyard Cards -->
+            <div id="graveyard-list" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5 overflow-y-auto flex-1 pr-2 content-start pb-4"></div>
+        </div>
+    </div>
+
+    <!-- ========================================== -->
+    <!-- MODAL: SWAP / RETIRE KEG                   -->
+    <!-- ========================================== -->
+    <div id="swap-keg-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/75 backdrop-blur-sm p-4" onclick="if(event.target === this) closeSwapKegModal()">
+        <div class="bg-gray-900 border-2 border-amber-500/70 rounded-2xl shadow-2xl w-full max-w-2xl max-h-[92vh] overflow-y-auto flex flex-col">
+            <!-- Modal Header -->
+            <div class="flex justify-between items-center p-5 border-b border-gray-800">
+                <div>
+                    <h3 class="text-xl font-black text-amber-400 tracking-wide">🍺 Swap Keg</h3>
+                    <p id="swap-modal-subtitle" class="text-xs text-gray-400 mt-0.5">Archive outgoing keg stats to the Keg Graveyard</p>
+                </div>
+                <button onclick="closeSwapKegModal()" class="text-gray-400 hover:text-white bg-gray-800 hover:bg-gray-700 px-3 py-1.5 rounded-lg text-sm font-bold border border-gray-700 transition">✕</button>
+            </div>
+
+            <!-- Outgoing Keg Snapshot -->
+            <div class="p-5 pb-3">
+                <div class="bg-gray-800/80 border border-gray-700 rounded-xl p-4">
+                    <div class="flex flex-wrap justify-between items-center gap-2 mb-2.5">
+                        <span class="text-xs font-black uppercase tracking-widest text-gray-400">🪦 Outgoing Keg (Will Be Archived)</span>
+                        <span id="swap-old-dates" class="text-xs text-gray-400 font-medium"></span>
+                    </div>
+                    <div class="flex flex-wrap items-baseline justify-between gap-2 mb-3">
+                        <span id="swap-old-name" class="text-lg font-extrabold text-white">...</span>
+                        <span id="swap-old-pours" class="text-sm font-bold text-amber-300 bg-amber-950/60 border border-amber-700/60 px-2.5 py-0.5 rounded-lg">...</span>
+                    </div>
+                    <div id="swap-old-meta" class="flex flex-wrap gap-2 text-xs text-gray-300"></div>
+                </div>
+            </div>
+
+            <!-- Mode Selector -->
+            <div class="px-5">
+                <div class="grid grid-cols-3 gap-2 bg-gray-950 p-1.5 rounded-xl border border-gray-800">
+                    <button type="button" id="swap-mode-btn-new" onclick="setSwapMode('new')" class="py-2 px-2 rounded-lg text-xs sm:text-sm font-bold transition bg-blue-600 text-white shadow">🍺 New Beer</button>
+                    <button type="button" id="swap-mode-btn-same" onclick="setSwapMode('same')" class="py-2 px-2 rounded-lg text-xs sm:text-sm font-bold transition text-gray-400 hover:text-white">🔄 Same Beer</button>
+                    <button type="button" id="swap-mode-btn-retire" onclick="setSwapMode('retire')" class="py-2 px-2 rounded-lg text-xs sm:text-sm font-bold transition text-gray-400 hover:text-white">🪦 Retire Only</button>
+                </div>
+            </div>
+
+            <!-- Mode Forms -->
+            <div class="p-5 space-y-4">
+                <!-- Mode: New Beer -->
+                <div id="swap-panel-new" class="space-y-3">
+                    <div class="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                        <input type="text" id="swap-new-name" placeholder="New Beer Name (e.g. Southern Tier IPA)" class="sm:col-span-6 bg-gray-800 text-white px-3 py-2.5 rounded-lg text-sm border border-gray-700 focus:outline-none focus:ring-2 focus:ring-amber-500">
+                        <select id="swap-new-category" class="sm:col-span-3 bg-gray-800 text-white px-3 py-2.5 rounded-lg text-sm border border-gray-700 focus:outline-none">
+                            <option value="Beer">Beer</option>
+                            <option value="Seltzer">Seltzer</option>
+                            <option value="Cider">Cider</option>
+                            <option value="Cocktail">Cocktail</option>
+                        </select>
+                        <button type="button" onclick="swapQuickLookup()" class="sm:col-span-3 bg-purple-600 hover:bg-purple-500 text-white px-3 py-2.5 rounded-lg font-bold text-xs transition shadow">🔍 Lookup</button>
+                    </div>
+
+                    <!-- Keg Capacity & Quick Sizes -->
+                    <div class="bg-gray-800/60 p-3 rounded-xl border border-gray-700/70 space-y-2.5">
+                        <div class="grid grid-cols-2 gap-3">
+                            <div>
+                                <label class="block text-[11px] text-gray-400 font-bold uppercase mb-1">Full Keg Capacity (Pours)</label>
+                                <input type="number" id="swap-new-max" placeholder="e.g. 40" oninput="syncSwapCurrentIfUnedited()" class="w-full bg-gray-900 text-white px-3 py-2 rounded-lg text-sm border border-gray-600 focus:outline-none focus:ring-2 focus:ring-amber-500">
+                            </div>
+                            <div>
+                                <label class="block text-[11px] text-gray-400 font-bold uppercase mb-1">Starting Pours Left</label>
+                                <input type="number" id="swap-new-curr" placeholder="Defaults to Full" oninput="swapCurrManuallyEdited = true" class="w-full bg-gray-900 text-white px-3 py-2 rounded-lg text-sm border border-gray-600 focus:outline-none focus:ring-2 focus:ring-amber-500">
+                            </div>
+                        </div>
+                        <div class="flex flex-wrap items-center gap-1.5">
+                            <span class="text-[11px] text-gray-400 font-bold uppercase mr-1">Keg Size:</span>
+                            <button type="button" onclick="setSwapKegSize(40)" class="bg-gray-900 hover:bg-amber-900/50 text-gray-200 hover:text-amber-300 border border-gray-600 px-2.5 py-1 rounded-lg text-xs font-bold transition">Sixtel / 5 gal (40)</button>
+                            <button type="button" onclick="setSwapKegSize(60)" class="bg-gray-900 hover:bg-amber-900/50 text-gray-200 hover:text-amber-300 border border-gray-600 px-2.5 py-1 rounded-lg text-xs font-bold transition">Quarter / Pony (60)</button>
+                            <button type="button" onclick="setSwapKegSize(124)" class="bg-gray-900 hover:bg-amber-900/50 text-gray-200 hover:text-amber-300 border border-gray-600 px-2.5 py-1 rounded-lg text-xs font-bold transition">Half Barrel (124)</button>
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                        <input type="text" id="swap-new-abv" placeholder="ABV (e.g. 5.5%)" class="sm:col-span-3 bg-gray-800 text-white px-3 py-2.5 rounded-lg text-sm border border-gray-700 focus:outline-none focus:ring-2 focus:ring-amber-500">
+                        <input type="text" id="swap-new-cal" placeholder="Calories" class="sm:col-span-3 bg-gray-800 text-white px-3 py-2.5 rounded-lg text-sm border border-gray-700 focus:outline-none focus:ring-2 focus:ring-amber-500">
+                        <input type="text" id="swap-new-notes" placeholder="Tasting notes (optional)" class="sm:col-span-6 bg-gray-800 text-white px-3 py-2.5 rounded-lg text-sm border border-gray-700 focus:outline-none focus:ring-2 focus:ring-amber-500">
+                    </div>
+
+                    <label class="flex items-center gap-2 text-xs text-gray-300 cursor-pointer select-none">
+                        <input type="checkbox" id="swap-keep-special" class="rounded bg-gray-800 border-gray-600 text-yellow-500 focus:ring-yellow-500">
+                        <span>⭐ Feature this new keg as a Bartender's Special</span>
+                    </label>
+                </div>
+
+                <!-- Mode: Same Beer -->
+                <div id="swap-panel-same" class="hidden space-y-3">
+                    <div class="bg-emerald-950/40 border border-emerald-700/50 rounded-xl p-4 text-sm text-emerald-200">
+                        Archives the kicked keg of <strong id="swap-same-beer-name" class="text-white">this beer</strong> to the Keg Graveyard and starts a brand-new keg at 100% capacity. All-Time Favorites keep adding up!
+                    </div>
+                    <div class="bg-gray-800/60 p-3 rounded-xl border border-gray-700/70 space-y-2.5">
+                        <div>
+                            <label class="block text-[11px] text-gray-400 font-bold uppercase mb-1">Fresh Keg Capacity (Pours)</label>
+                            <input type="number" id="swap-same-max" placeholder="e.g. 40" class="w-full bg-gray-900 text-white px-3 py-2 rounded-lg text-sm border border-gray-600 focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                        </div>
+                        <div class="flex flex-wrap items-center gap-1.5">
+                            <span class="text-[11px] text-gray-400 font-bold uppercase mr-1">Keg Size:</span>
+                            <button type="button" onclick="document.getElementById('swap-same-max').value = 40" class="bg-gray-900 hover:bg-emerald-900/50 text-gray-200 border border-gray-600 px-2.5 py-1 rounded-lg text-xs font-bold transition">Sixtel (40)</button>
+                            <button type="button" onclick="document.getElementById('swap-same-max').value = 60" class="bg-gray-900 hover:bg-emerald-900/50 text-gray-200 border border-gray-600 px-2.5 py-1 rounded-lg text-xs font-bold transition">Quarter (60)</button>
+                            <button type="button" onclick="document.getElementById('swap-same-max').value = 124" class="bg-gray-900 hover:bg-emerald-900/50 text-gray-200 border border-gray-600 px-2.5 py-1 rounded-lg text-xs font-bold transition">Half (124)</button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Mode: Retire Only -->
+                <div id="swap-panel-retire" class="hidden space-y-3">
+                    <div class="bg-red-950/40 border border-red-700/50 rounded-xl p-4 text-sm text-red-200">
+                        Archives <strong id="swap-retire-beer-name" class="text-white">this keg</strong> to the <strong>🪦 Keg Graveyard</strong> and removes it from the active tap list until you're ready to put a new keg on. Past orders and All-Time Favorites are 100% preserved, and you can Re-Tap it anytime from the Graveyard.
+                    </div>
+                </div>
+
+                <!-- Action Buttons -->
+                <div class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-gray-800">
+                    <button type="button" onclick="topOffWithoutArchive()" class="text-xs text-gray-400 hover:text-gray-200 underline transition">Just reset count to 100% without archiving</button>
+                    <div class="flex items-center gap-2">
+                        <button type="button" onclick="closeSwapKegModal()" class="bg-gray-800 hover:bg-gray-700 text-gray-200 px-4 py-2.5 rounded-xl text-sm font-bold border border-gray-700 transition">Cancel</button>
+                        <button type="button" id="swap-submit-btn" onclick="submitSwapKeg()" class="bg-amber-600 hover:bg-amber-500 text-white px-5 py-2.5 rounded-xl text-sm font-black transition shadow-lg">🪦 Archive & Tap New Keg</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ========================================== -->
+    <!-- MODAL: LOG PAST KEG (RETROACTIVE BACKFILL) -->
+    <!-- ========================================== -->
+    <div id="log-past-keg-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/75 backdrop-blur-sm p-4" onclick="if(event.target === this) closeLogPastKegModal()">
+        <div class="bg-gray-900 border-2 border-amber-500/70 rounded-2xl shadow-2xl w-full max-w-2xl max-h-[92vh] overflow-y-auto flex flex-col">
+            <!-- Header -->
+            <div class="flex justify-between items-center p-5 border-b border-gray-800">
+                <div>
+                    <h3 class="text-xl font-black text-amber-400 tracking-wide">🪦 Log Past Keg</h3>
+                    <p class="text-xs text-gray-400 mt-0.5">Retroactively add kicked kegs — optionally reclaiming real pours from your database</p>
+                </div>
+                <button onclick="closeLogPastKegModal()" class="text-gray-400 hover:text-white bg-gray-800 hover:bg-gray-700 px-3 py-1.5 rounded-lg text-sm font-bold border border-gray-700 transition">✕</button>
+            </div>
+
+            <!-- Source Mode Switcher -->
+            <div class="px-5 pt-4">
+                <div class="grid grid-cols-3 gap-2 bg-gray-950 p-1.5 rounded-xl border border-gray-800">
+                    <button type="button" id="past-src-btn-tap" onclick="setPastKegSource('tap')" class="py-2 px-2 rounded-lg text-xs sm:text-sm font-bold transition bg-blue-600 text-white shadow">📅 Claim Tap History</button>
+                    <button type="button" id="past-src-btn-deleted" onclick="setPastKegSource('deleted')" class="py-2 px-2 rounded-lg text-xs sm:text-sm font-bold transition text-gray-400 hover:text-white">📦 Import Deleted</button>
+                    <button type="button" id="past-src-btn-manual" onclick="setPastKegSource('manual')" class="py-2 px-2 rounded-lg text-xs sm:text-sm font-bold transition text-gray-400 hover:text-white">✍️ Manual Entry</button>
+                </div>
+            </div>
+
+            <div class="p-5 space-y-4">
+                <!-- Source Panel 1: Claim From Active Tap By Date Range -->
+                <div id="past-panel-tap" class="space-y-3 bg-blue-950/30 border border-blue-800/50 rounded-xl p-3.5">
+                    <div class="text-xs text-blue-200">
+                        Pick a Draft tap and date range to retroactively claim its older pours under the old beer's name (also fixes guest logs &amp; All-Time Favorites!).
+                    </div>
+                    <div>
+                        <label class="block text-[11px] text-gray-400 font-bold uppercase mb-1">Source Draft Tap</label>
+                        <select id="past-tap-select" onchange="onPastTapChanged()" class="w-full bg-gray-900 text-white px-3 py-2 rounded-lg text-sm border border-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-500"></select>
+                    </div>
+                    <div id="past-tap-days-wrap" class="hidden space-y-1.5">
+                        <div class="flex justify-between items-center">
+                            <span class="text-[11px] text-gray-400 font-bold uppercase">Pour Dates on This Tap (click to set From / To):</span>
+                            <button type="button" onclick="clearPastTapDates()" class="text-[11px] text-blue-400 hover:text-blue-300 underline">Reset range</button>
+                        </div>
+                        <div id="past-tap-days" class="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto"></div>
+                    </div>
+                </div>
+
+                <!-- Source Panel 2: Import Deleted / Off-Menu Drink -->
+                <div id="past-panel-deleted" class="hidden space-y-3 bg-purple-950/30 border border-purple-800/50 rounded-xl p-3.5">
+                    <div class="text-xs text-purple-200">
+                        Import a previously deleted keg (like seasonal drafts saved in order history). Matching orders will be linked to the Graveyard and preserved in All-Time Favorites.
+                    </div>
+                    <div>
+                        <label class="block text-[11px] text-gray-400 font-bold uppercase mb-1">Deleted Drink in Order History</label>
+                        <select id="past-deleted-select" onchange="onPastDeletedChanged()" class="w-full bg-gray-900 text-white px-3 py-2 rounded-lg text-sm border border-gray-700 focus:outline-none focus:ring-2 focus:ring-purple-500"></select>
+                    </div>
+                </div>
+
+                <!-- Live Backfill Preview (shown for Tap & Deleted modes) -->
+                <div id="past-backfill-preview" class="hidden bg-gray-800/80 border border-gray-700 rounded-xl p-3 text-xs text-gray-300"></div>
+
+                <!-- Shared Keg Details Form -->
+                <div class="space-y-3">
+                    <div class="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                        <input type="text" id="past-item-name" placeholder="Past Beer Name (e.g. Ellicottville Fall Festival Lager)" class="sm:col-span-6 bg-gray-800 text-white px-3 py-2.5 rounded-lg text-sm border border-gray-700 focus:outline-none focus:ring-2 focus:ring-amber-500">
+                        <select id="past-item-category" class="sm:col-span-3 bg-gray-800 text-white px-3 py-2.5 rounded-lg text-sm border border-gray-700 focus:outline-none">
+                            <option value="Beer">Beer</option>
+                            <option value="Seltzer">Seltzer</option>
+                            <option value="Cider">Cider</option>
+                            <option value="Cocktail">Cocktail</option>
+                        </select>
+                        <button type="button" onclick="pastKegLookup()" class="sm:col-span-3 bg-purple-600 hover:bg-purple-500 text-white px-3 py-2.5 rounded-lg font-bold text-xs transition shadow">🔍 Lookup</button>
+                    </div>
+
+                    <!-- Dates -->
+                    <div class="grid grid-cols-2 gap-3">
+                        <div>
+                            <label class="block text-[11px] text-gray-400 font-bold uppercase mb-1">Tapped Date (From)</label>
+                            <input type="date" id="past-tapped-date" onchange="refreshPastBackfillPreview()" class="w-full bg-gray-800 text-white px-3 py-2 rounded-lg text-sm border border-gray-700 focus:outline-none focus:ring-2 focus:ring-amber-500">
+                        </div>
+                        <div>
+                            <label class="block text-[11px] text-gray-400 font-bold uppercase mb-1">Kicked Date (To)</label>
+                            <input type="date" id="past-kicked-date" onchange="refreshPastBackfillPreview()" class="w-full bg-gray-800 text-white px-3 py-2 rounded-lg text-sm border border-gray-700 focus:outline-none focus:ring-2 focus:ring-amber-500">
+                        </div>
+                    </div>
+
+                    <!-- Capacity & Pours -->
+                    <div class="bg-gray-800/60 p-3 rounded-xl border border-gray-700/70 space-y-2.5">
+                        <div class="grid grid-cols-2 gap-3">
+                            <div>
+                                <label class="block text-[11px] text-gray-400 font-bold uppercase mb-1">Keg Capacity (Optional)</label>
+                                <input type="number" id="past-max-pours" placeholder="e.g. 62" class="w-full bg-gray-900 text-white px-3 py-2 rounded-lg text-sm border border-gray-600 focus:outline-none focus:ring-2 focus:ring-amber-500">
+                            </div>
+                            <div>
+                                <label class="block text-[11px] text-gray-400 font-bold uppercase mb-1">Total Pours Served</label>
+                                <input type="number" id="past-pours-served" placeholder="Auto from orders or enter qty" class="w-full bg-gray-900 text-white px-3 py-2 rounded-lg text-sm border border-gray-600 focus:outline-none focus:ring-2 focus:ring-amber-500">
+                            </div>
+                        </div>
+                        <div class="flex flex-wrap items-center gap-1.5">
+                            <span class="text-[11px] text-gray-400 font-bold uppercase mr-1">Keg Size:</span>
+                            <button type="button" onclick="setPastKegCapacity(40)" class="bg-gray-900 hover:bg-amber-900/50 text-gray-200 hover:text-amber-300 border border-gray-600 px-2.5 py-1 rounded-lg text-xs font-bold transition">Sixtel (40)</button>
+                            <button type="button" onclick="setPastKegCapacity(62)" class="bg-gray-900 hover:bg-amber-900/50 text-gray-200 hover:text-amber-300 border border-gray-600 px-2.5 py-1 rounded-lg text-xs font-bold transition">Quarter / Pony (62)</button>
+                            <button type="button" onclick="setPastKegCapacity(124)" class="bg-gray-900 hover:bg-amber-900/50 text-gray-200 hover:text-amber-300 border border-gray-600 px-2.5 py-1 rounded-lg text-xs font-bold transition">Half Barrel (124)</button>
+                        </div>
+                    </div>
+
+                    <!-- ABV, Cals, Notes -->
+                    <div class="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                        <input type="text" id="past-abv" placeholder="ABV (e.g. 5.0%)" class="sm:col-span-3 bg-gray-800 text-white px-3 py-2.5 rounded-lg text-sm border border-gray-700 focus:outline-none focus:ring-2 focus:ring-amber-500">
+                        <input type="text" id="past-cal" placeholder="Calories" class="sm:col-span-3 bg-gray-800 text-white px-3 py-2.5 rounded-lg text-sm border border-gray-700 focus:outline-none focus:ring-2 focus:ring-amber-500">
+                        <input type="text" id="past-notes" placeholder="Notes (optional)" class="sm:col-span-6 bg-gray-800 text-white px-3 py-2.5 rounded-lg text-sm border border-gray-700 focus:outline-none focus:ring-2 focus:ring-amber-500">
+                    </div>
+
+                    <!-- Manual Drinker Overrides (only shown in Manual mode) -->
+                    <div id="past-manual-drinkers" class="hidden grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <input type="text" id="past-top-drinker" placeholder="👑 Top Drinker (optional)" class="bg-gray-800 text-white px-3 py-2 rounded-lg text-sm border border-gray-700 focus:outline-none focus:ring-2 focus:ring-amber-500">
+                        <input type="number" id="past-top-count" placeholder="Top Drinker Pours" class="bg-gray-800 text-white px-3 py-2 rounded-lg text-sm border border-gray-700 focus:outline-none focus:ring-2 focus:ring-amber-500">
+                        <input type="text" id="past-kicked-by" placeholder="💀 Kicked By (optional)" class="bg-gray-800 text-white px-3 py-2 rounded-lg text-sm border border-gray-700 focus:outline-none focus:ring-2 focus:ring-amber-500">
+                    </div>
+                </div>
+
+                <!-- Footer Buttons -->
+                <div class="flex justify-end gap-2 pt-2 border-t border-gray-800">
+                    <button type="button" onclick="closeLogPastKegModal()" class="bg-gray-800 hover:bg-gray-700 text-gray-200 px-4 py-2.5 rounded-xl text-sm font-bold border border-gray-700 transition">Cancel</button>
+                    <button type="button" id="past-keg-submit-btn" onclick="submitLogPastKeg()" class="bg-amber-600 hover:bg-amber-500 text-white px-5 py-2.5 rounded-xl text-sm font-black transition shadow-lg">🪦 Add to Keg Graveyard</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <script>
         let knownOrderIds = [];
         let isSoundOn = false;
@@ -291,29 +574,60 @@
         let editingMenuId = null;
         let currentTeam = 'none';
         let adminMenuCache = [];
+        let kegGraveyardCache = [];
+        let kegGraveyardSummary = {};
+        let swapKegItemId = null;
+        let swapKegData = null;
+        let swapKegMode = 'new';
+        let swapCurrManuallyEdited = false;
+
+        function escapeHtml(str) {
+            if (str === null || str === undefined) return '';
+            return String(str)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
 
         document.getElementById('sound-selector').value = localStorage.getItem('bar_sound_pref') || 'ding';
 
         function switchTab(tab) {
             const liveView = document.getElementById('view-live');
             const menuView = document.getElementById('view-menu');
+            const graveyardView = document.getElementById('view-graveyard');
             const btnLive = document.getElementById('tab-btn-live');
             const btnMenu = document.getElementById('tab-btn-menu');
+            const btnGraveyard = document.getElementById('tab-btn-graveyard');
+
+            const activeBtn = "px-4 py-1.5 rounded-lg font-bold text-sm transition bg-blue-600 text-white shadow flex items-center gap-2";
+            const inactiveBtn = "px-4 py-1.5 rounded-lg font-bold text-sm transition text-gray-400 hover:text-white flex items-center gap-2";
+
+            liveView.classList.add('hidden');
+            menuView.classList.add('hidden');
+            menuView.classList.remove('flex');
+            graveyardView.classList.add('hidden');
+            graveyardView.classList.remove('flex');
+
+            btnLive.className = inactiveBtn;
+            btnMenu.className = inactiveBtn;
+            btnGraveyard.className = inactiveBtn;
 
             if (tab === 'live') {
                 liveView.classList.remove('hidden');
-                menuView.classList.add('hidden');
-                menuView.classList.remove('flex');
-                btnLive.className = "px-4 py-1.5 rounded-lg font-bold text-sm transition bg-blue-600 text-white shadow flex items-center gap-2";
-                btnMenu.className = "px-4 py-1.5 rounded-lg font-bold text-sm transition text-gray-400 hover:text-white flex items-center gap-2";
-            } else {
-                liveView.classList.add('hidden');
+                btnLive.className = activeBtn;
+            } else if (tab === 'menu') {
                 menuView.classList.remove('hidden');
                 menuView.classList.add('flex');
-                btnMenu.className = "px-4 py-1.5 rounded-lg font-bold text-sm transition bg-blue-600 text-white shadow flex items-center gap-2";
-                btnLive.className = "px-4 py-1.5 rounded-lg font-bold text-sm transition text-gray-400 hover:text-white flex items-center gap-2";
+                btnMenu.className = activeBtn;
                 loadMenuAdmin();
                 loadSpecialsTitle();
+            } else if (tab === 'graveyard') {
+                graveyardView.classList.remove('hidden');
+                graveyardView.classList.add('flex');
+                btnGraveyard.className = activeBtn;
+                loadKegGraveyard();
             }
         }
 
@@ -947,9 +1261,11 @@
                     `;
                 }
 
-                let canReset = (item.container === 'Draft' || item.container === 'Liquor' || item.category === 'Wine' || item.max_pours > 0);
+                let isDraft = item.container === 'Draft';
+                let canReset = !isDraft && (item.container === 'Liquor' || item.category === 'Wine' || item.max_pours > 0);
                 let invVal = item.current_pours !== null && item.current_pours !== undefined ? item.current_pours : "''";
                 let maxVal = item.max_pours !== null && item.max_pours !== undefined ? item.max_pours : "''";
+                let tappedBadge = (isDraft && item.tapped_at) ? `<span class="text-[10px] text-amber-300/90 bg-amber-950/50 border border-amber-800/60 px-2 py-0.5 rounded font-semibold">Tapped ${escapeHtml(item.tapped_at)}</span>` : '';
 
                 let cardBorder = item.is_special ? 'border-yellow-500/90 bg-gray-800/95 shadow-[0_0_12px_rgba(234,179,8,0.15)]' : 'border-gray-700/80 bg-gray-800 hover:border-gray-500';
                 let starBtnClass = item.is_special
@@ -962,8 +1278,9 @@
                         <div>
                             <div class="flex justify-between items-start gap-2">
                                 <h3 class="font-bold text-base text-gray-100 leading-snug">${item.item_name}</h3>
-                                <div class="flex gap-1 shrink-0">
+                                <div class="flex gap-1 shrink-0 flex-wrap justify-end">
                                     <button onclick="toggleSpecial(${item.id})" class="${starBtnClass} text-xs font-bold px-2 py-1 rounded-lg border transition" title="Toggle Bartender's Special">${starLabel}</button>
+                                    ${isDraft ? `<button onclick="openSwapKegModal(${item.id})" class="text-amber-300 hover:text-white hover:bg-amber-600 text-xs font-bold px-2 py-1 bg-amber-950/70 rounded-lg border border-amber-600/70 transition" title="Archive old keg stats & tap a new keg">🔄 Swap Keg</button>` : ''}
                                     ${canReset ? `<button onclick="resetKeg(${item.id}, '${safeName}')" class="text-green-400 hover:text-white hover:bg-green-700 text-xs font-bold px-2 py-1 bg-gray-900 rounded-lg border border-gray-700 transition" title="Reset back to full max capacity">Reset</button>` : ''}
                                     <button onclick="editMenuItem(${item.id}, '${safeName}', '${safeCat}', '${safeAbv}', '${safeCal}', '${safeNotes}', '${safeContainer}', ${invVal}, ${maxVal})" class="text-blue-400 hover:text-white hover:bg-blue-600 text-xs font-bold px-2 py-1 bg-gray-900 rounded-lg border border-gray-700 transition">Edit</button>
                                     <button onclick="removeMenuItem(${item.id})" class="text-red-400 hover:text-white hover:bg-red-600 text-xs font-bold px-2 py-1 bg-gray-900 rounded-lg border border-gray-700 transition">Del</button>
@@ -973,6 +1290,7 @@
                                 <span class="text-[10px] text-blue-300 uppercase tracking-widest bg-blue-950/60 border border-blue-800/60 px-2 py-0.5 rounded font-semibold">${item.category}</span>
                                 ${containerBadge}
                                 ${invBadge}
+                                ${tappedBadge}
                             </div>
                             ${detailStr}
                             ${notesStr}
@@ -1063,6 +1381,11 @@
             editingMenuId = null;
             document.getElementById('add-drink-form').classList.add('hidden');
             document.getElementById('add-drink-form').classList.remove('flex');
+            const tip = document.getElementById('draft-edit-keg-tip');
+            if (tip) {
+                tip.classList.add('hidden');
+                tip.classList.remove('flex');
+            }
         }
 
         function openNewDrinkForm() {
@@ -1078,6 +1401,11 @@
             document.getElementById('new-item-abv').value = '';
             document.getElementById('new-item-cal').value = '';
             document.getElementById('new-item-notes').value = '';
+            const tip = document.getElementById('draft-edit-keg-tip');
+            if (tip) {
+                tip.classList.add('hidden');
+                tip.classList.remove('flex');
+            }
             const form = document.getElementById('add-drink-form');
             form.classList.remove('hidden');
             form.classList.add('flex');
@@ -1097,10 +1425,26 @@
             document.getElementById('new-item-abv').value = abv;
             document.getElementById('new-item-cal').value = cal;
             document.getElementById('new-item-notes').value = notes;
+            const tip = document.getElementById('draft-edit-keg-tip');
+            if (tip) {
+                if (container === 'Draft') {
+                    tip.classList.remove('hidden');
+                    tip.classList.add('flex');
+                } else {
+                    tip.classList.add('hidden');
+                    tip.classList.remove('flex');
+                }
+            }
             const form = document.getElementById('add-drink-form');
             form.classList.remove('hidden');
             form.classList.add('flex');
             form.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+
+        function jumpFromEditToSwap() {
+            const targetId = editingMenuId;
+            closeDrinkForm();
+            if (targetId) openSwapKegModal(targetId);
         }
 
         function addOrUpdateMenuItem() {
@@ -1157,6 +1501,652 @@
                     loadMenuAdmin();
                 });
             }
+        }
+
+        // --- Swap Keg Modal & Keg Graveyard ---
+        function openSwapKegModal(itemId) {
+            swapKegItemId = itemId;
+            swapKegData = null;
+            swapCurrManuallyEdited = false;
+
+            document.getElementById('swap-old-name').innerText = 'Loading keg stats...';
+            document.getElementById('swap-old-pours').innerText = '...';
+            document.getElementById('swap-old-dates').innerText = '';
+            document.getElementById('swap-old-meta').innerHTML = '';
+
+            document.getElementById('swap-new-name').value = '';
+            document.getElementById('swap-new-category').value = 'Beer';
+            document.getElementById('swap-new-abv').value = '';
+            document.getElementById('swap-new-cal').value = '';
+            document.getElementById('swap-new-notes').value = '';
+            document.getElementById('swap-keep-special').checked = false;
+
+            setSwapMode('new');
+            const modal = document.getElementById('swap-keg-modal');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+
+            fetch(`/api/menu/${itemId}/keg_stats`)
+                .then(r => r.json())
+                .then(data => {
+                    swapKegData = data;
+                    document.getElementById('swap-old-name').innerText = data.item_name;
+                    document.getElementById('swap-same-beer-name').innerText = data.item_name;
+                    document.getElementById('swap-retire-beer-name').innerText = data.item_name;
+
+                    const capStr = data.max_pours ? ` / ${data.max_pours} cap` : '';
+                    document.getElementById('swap-old-pours').innerText = `🍺 ${data.pours_served} poured${capStr}`;
+
+                    let dateStr = data.tapped_at ? `Tapped ${data.tapped_at}` : '';
+                    if (data.days_on_tap !== null && data.days_on_tap !== undefined) {
+                        const dLabel = data.days_on_tap === 0 ? 'today' : `${data.days_on_tap}d on tap`;
+                        dateStr += dateStr ? ` • ${dLabel}` : dLabel;
+                    }
+                    document.getElementById('swap-old-dates').innerText = dateStr;
+
+                    let metaBadges = [];
+                    if (data.current_pours !== null && data.current_pours !== undefined) {
+                        metaBadges.push(`<span class="bg-gray-900 border border-gray-700 px-2 py-0.5 rounded-md">Left: ${data.current_pours}</span>`);
+                    }
+                    if (data.top_drinker) {
+                        metaBadges.push(`<span class="bg-yellow-950/60 text-yellow-300 border border-yellow-700/60 px-2 py-0.5 rounded-md font-semibold">👑 Top: ${escapeHtml(data.top_drinker)} (${data.top_drinker_count})</span>`);
+                    }
+                    if (data.last_pour_guest) {
+                        metaBadges.push(`<span class="bg-purple-950/60 text-purple-300 border border-purple-700/60 px-2 py-0.5 rounded-md font-semibold">💀 Last Pour: ${escapeHtml(data.last_pour_guest)}</span>`);
+                    }
+                    if (metaBadges.length === 0) {
+                        metaBadges.push('<span class="text-gray-500 italic">No tracked POS pours on this keg yet</span>');
+                    }
+                    document.getElementById('swap-old-meta').innerHTML = metaBadges.join('');
+
+                    const defaultMax = data.max_pours || 40;
+                    document.getElementById('swap-new-max').value = defaultMax;
+                    document.getElementById('swap-new-curr').value = defaultMax;
+                    document.getElementById('swap-same-max').value = defaultMax;
+                    if (data.category && ['Beer', 'Seltzer', 'Cider', 'Cocktail'].includes(data.category)) {
+                        document.getElementById('swap-new-category').value = data.category;
+                    }
+                    document.getElementById('swap-new-name').focus();
+                })
+                .catch(() => {
+                    document.getElementById('swap-old-name').innerText = 'Error loading keg stats';
+                });
+        }
+
+        function closeSwapKegModal() {
+            swapKegItemId = null;
+            swapKegData = null;
+            const modal = document.getElementById('swap-keg-modal');
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+        }
+
+        function setSwapMode(mode) {
+            swapKegMode = mode;
+            const active = "py-2 px-2 rounded-lg text-xs sm:text-sm font-bold transition bg-blue-600 text-white shadow";
+            const inactive = "py-2 px-2 rounded-lg text-xs sm:text-sm font-bold transition text-gray-400 hover:text-white";
+
+            document.getElementById('swap-mode-btn-new').className = mode === 'new' ? active : inactive;
+            document.getElementById('swap-mode-btn-same').className = mode === 'same' ? "py-2 px-2 rounded-lg text-xs sm:text-sm font-bold transition bg-emerald-600 text-white shadow" : inactive;
+            document.getElementById('swap-mode-btn-retire').className = mode === 'retire' ? "py-2 px-2 rounded-lg text-xs sm:text-sm font-bold transition bg-red-700 text-white shadow" : inactive;
+
+            document.getElementById('swap-panel-new').classList.toggle('hidden', mode !== 'new');
+            document.getElementById('swap-panel-same').classList.toggle('hidden', mode !== 'same');
+            document.getElementById('swap-panel-retire').classList.toggle('hidden', mode !== 'retire');
+
+            const submitBtn = document.getElementById('swap-submit-btn');
+            if (mode === 'new') {
+                submitBtn.innerText = '🪦 Archive & Tap New Keg';
+                submitBtn.className = 'bg-amber-600 hover:bg-amber-500 text-white px-5 py-2.5 rounded-xl text-sm font-black transition shadow-lg';
+            } else if (mode === 'same') {
+                submitBtn.innerText = '🔄 Archive & Tap Fresh Keg';
+                submitBtn.className = 'bg-emerald-600 hover:bg-emerald-500 text-white px-5 py-2.5 rounded-xl text-sm font-black transition shadow-lg';
+            } else {
+                submitBtn.innerText = '🪦 Retire Keg to Graveyard';
+                submitBtn.className = 'bg-red-600 hover:bg-red-500 text-white px-5 py-2.5 rounded-xl text-sm font-black transition shadow-lg';
+            }
+        }
+
+        function setSwapKegSize(pours) {
+            document.getElementById('swap-new-max').value = pours;
+            document.getElementById('swap-new-curr').value = pours;
+            swapCurrManuallyEdited = false;
+        }
+
+        function syncSwapCurrentIfUnedited() {
+            if (!swapCurrManuallyEdited) {
+                document.getElementById('swap-new-curr').value = document.getElementById('swap-new-max').value;
+            }
+        }
+
+        function swapQuickLookup() {
+            const drinkName = document.getElementById('swap-new-name').value.trim();
+            if (!drinkName) {
+                alert("Type the new beer name first to look up its ABV and calories!");
+                return;
+            }
+            const query = encodeURIComponent(`${drinkName} nutrition calories abv percent alcohol`);
+            window.open(`https://www.google.com/search?q=${query}`, '_blank');
+        }
+
+        function topOffWithoutArchive() {
+            if (!swapKegItemId || !swapKegData) return;
+            const targetId = swapKegItemId;
+            const targetName = swapKegData.item_name;
+            if (confirm(`Reset ${targetName} back to 100% full WITHOUT archiving it to the Keg Graveyard?`)) {
+                fetch(`/api/menu/${targetId}/reset_keg`, { method: 'POST' }).then(() => {
+                    closeSwapKegModal();
+                    loadMenuAdmin();
+                });
+            }
+        }
+
+        function submitSwapKeg() {
+            if (!swapKegItemId) return;
+            let payload = { mode: swapKegMode };
+
+            if (swapKegMode === 'new') {
+                const newName = document.getElementById('swap-new-name').value.trim();
+                if (!newName) {
+                    alert("Please enter the new beer's name!");
+                    document.getElementById('swap-new-name').focus();
+                    return;
+                }
+                const maxRaw = document.getElementById('swap-new-max').value;
+                const currRaw = document.getElementById('swap-new-curr').value;
+                const maxVal = maxRaw !== '' ? parseInt(maxRaw) : null;
+                const currVal = currRaw !== '' ? parseInt(currRaw) : maxVal;
+
+                payload.item_name = newName;
+                payload.category = document.getElementById('swap-new-category').value;
+                payload.max_inventory = maxVal;
+                payload.inventory = currVal;
+                payload.abv = document.getElementById('swap-new-abv').value.trim() || null;
+                payload.calories = document.getElementById('swap-new-cal').value.trim() || null;
+                payload.notes = document.getElementById('swap-new-notes').value.trim() || null;
+                payload.keep_special = document.getElementById('swap-keep-special').checked;
+            } else if (swapKegMode === 'same') {
+                const sameMaxRaw = document.getElementById('swap-same-max').value;
+                if (sameMaxRaw !== '') {
+                    const m = parseInt(sameMaxRaw);
+                    payload.max_inventory = m;
+                    payload.inventory = m;
+                }
+            } else if (swapKegMode === 'retire') {
+                const oldName = swapKegData ? swapKegData.item_name : 'this keg';
+                if (!confirm(`Retire "${oldName}" to the Keg Graveyard and remove it from the active tap list?`)) {
+                    return;
+                }
+            }
+
+            fetch(`/api/menu/${swapKegItemId}/swap_keg`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            })
+            .then(async res => {
+                if (!res.ok) {
+                    const err = await res.json().catch(() => ({}));
+                    throw new Error(err.detail || 'Failed to swap keg');
+                }
+                return res.json();
+            })
+            .then(() => {
+                closeSwapKegModal();
+                loadMenuAdmin();
+                loadKegGraveyard();
+                loadDashboardData();
+            })
+            .catch(err => alert(err.message || 'Error swapping keg'));
+        }
+
+        function loadKegGraveyard() {
+            fetch('/api/kegs/history')
+                .then(r => r.json())
+                .then(data => {
+                    kegGraveyardCache = data.kegs || [];
+                    kegGraveyardSummary = data.summary || {};
+                    const countBadge = document.getElementById('nav-graveyard-count');
+                    if (countBadge) countBadge.innerText = kegGraveyardCache.length;
+                    renderKegGraveyard();
+                })
+                .catch(() => {});
+        }
+
+        function renderKegGraveyard() {
+            const summaryEl = document.getElementById('graveyard-summary');
+            const listEl = document.getElementById('graveyard-list');
+            if (!summaryEl || !listEl) return;
+
+            const s = kegGraveyardSummary;
+            const totalKegs = s.total_kegs || 0;
+            const totalPours = s.total_pours || 0;
+            const mvpText = s.mvp_drinker ? `${escapeHtml(s.mvp_drinker.name)} (${s.mvp_drinker.pours})` : '—';
+            const kickerText = s.top_kicker ? `${escapeHtml(s.top_kicker.name)} (${s.top_kicker.kicks})` : '—';
+
+            summaryEl.innerHTML = `
+                <div class="bg-gray-900/80 border border-gray-700 rounded-xl p-3 flex flex-col">
+                    <span class="text-[10px] font-bold uppercase tracking-widest text-gray-400">🪦 Kegs Kicked</span>
+                    <span class="text-2xl font-black text-white mt-0.5">${totalKegs}</span>
+                </div>
+                <div class="bg-gray-900/80 border border-gray-700 rounded-xl p-3 flex flex-col">
+                    <span class="text-[10px] font-bold uppercase tracking-widest text-gray-400">🍺 Archived Pours</span>
+                    <span class="text-2xl font-black text-amber-400 mt-0.5">${totalPours}</span>
+                </div>
+                <div class="bg-gray-900/80 border border-gray-700 rounded-xl p-3 flex flex-col">
+                    <span class="text-[10px] font-bold uppercase tracking-widest text-gray-400">👑 Draft MVP</span>
+                    <span class="text-lg font-black text-yellow-300 mt-1 truncate">${mvpText}</span>
+                </div>
+                <div class="bg-gray-900/80 border border-gray-700 rounded-xl p-3 flex flex-col">
+                    <span class="text-[10px] font-bold uppercase tracking-widest text-gray-400">💀 Top Keg Killer</span>
+                    <span class="text-lg font-black text-purple-300 mt-1 truncate">${kickerText}</span>
+                </div>
+            `;
+
+            const query = (document.getElementById('graveyard-search')?.value || '').toLowerCase();
+            const filtered = kegGraveyardCache.filter(k =>
+                (k.item_name || '').toLowerCase().includes(query) ||
+                (k.notes || '').toLowerCase().includes(query) ||
+                (k.top_drinker || '').toLowerCase().includes(query) ||
+                (k.last_pour_guest || '').toLowerCase().includes(query)
+            );
+
+            if (filtered.length === 0) {
+                listEl.innerHTML = kegGraveyardCache.length === 0
+                    ? '<div class="col-span-full flex flex-col items-center justify-center py-16 text-center text-gray-400"><div class="text-5xl mb-3">🪦</div><p class="text-lg font-bold text-gray-300">No kegs in the graveyard yet!</p><p class="text-sm text-gray-500 mt-1">Use <strong>🔄 Swap Keg</strong> on any Draft keg in Menu &amp; Inventory to retire a keg and preserve its stats here.</p></div>'
+                    : '<div class="col-span-full text-center py-10 text-gray-500 italic">No past kegs match your search.</div>';
+                return;
+            }
+
+            listEl.innerHTML = filtered.map(k => {
+                const daysStr = (k.days_on_tap !== null && k.days_on_tap !== undefined)
+                    ? (k.days_on_tap === 0 ? 'Kicked same day' : `${k.days_on_tap} ${k.days_on_tap === 1 ? 'day' : 'days'} on tap`)
+                    : '';
+                const dateRange = k.tapped_at && k.kicked_at
+                    ? `${escapeHtml(k.tapped_at)} → ${escapeHtml(k.kicked_at)}`
+                    : (k.kicked_at ? `Kicked ${escapeHtml(k.kicked_at)}` : '');
+
+                let specParts = [];
+                if (k.abv) specParts.push(`💧 ${escapeHtml(k.abv)}`);
+                if (k.calories) specParts.push(`🔥 ${escapeHtml(k.calories)} cal`);
+                const specHtml = specParts.length > 0 ? `<div class="text-xs text-gray-400 mt-1">${specParts.join(' &nbsp;•&nbsp; ')}</div>` : '';
+                const notesHtml = k.notes ? `<div class="text-xs text-gray-500 italic mt-1 truncate">${escapeHtml(k.notes)}</div>` : '';
+
+                const capLabel = k.max_pours ? ` / ${k.max_pours}` : '';
+                const pct = (k.max_pours && k.max_pours > 0) ? Math.min(100, Math.round((k.pours_served / k.max_pours) * 100)) : 100;
+
+                const topBadge = k.top_drinker
+                    ? `<span class="text-xs bg-yellow-950/60 text-yellow-300 border border-yellow-700/60 px-2 py-0.5 rounded-md font-semibold">👑 ${escapeHtml(k.top_drinker)} (${k.top_drinker_count})</span>`
+                    : '';
+                const kickBadge = k.last_pour_guest
+                    ? `<span class="text-xs bg-purple-950/60 text-purple-300 border border-purple-700/60 px-2 py-0.5 rounded-md font-semibold">💀 Kicked by ${escapeHtml(k.last_pour_guest)}</span>`
+                    : '';
+
+                return `
+                    <div class="bg-gray-800/95 border border-gray-700/80 hover:border-amber-600/60 rounded-xl p-4 shadow flex flex-col justify-between transition">
+                        <div>
+                            <div class="flex justify-between items-start gap-2">
+                                <div>
+                                    <h3 class="font-extrabold text-base text-gray-100 leading-snug">🪦 ${escapeHtml(k.item_name)}</h3>
+                                    <div class="text-[11px] text-gray-400 mt-0.5">${dateRange}${daysStr ? ` <span class="text-amber-300/90 font-semibold">(${daysStr})</span>` : ''}</div>
+                                </div>
+                                <div class="flex gap-1 shrink-0">
+                                    <button onclick="retapFromGraveyard(${k.id})" class="bg-emerald-950/80 hover:bg-emerald-600 text-emerald-300 hover:text-white border border-emerald-700/70 text-xs font-bold px-2.5 py-1 rounded-lg transition" title="Tap this beer again">🍺 Re-Tap</button>
+                                    <button onclick="deleteKegHistoryItem(${k.id})" class="bg-gray-900 hover:bg-red-700 text-gray-400 hover:text-white border border-gray-700 text-xs font-bold px-2 py-1 rounded-lg transition" title="Remove from graveyard">🗑️</button>
+                                </div>
+                            </div>
+
+                            ${specHtml}
+                            ${notesHtml}
+
+                            <div class="mt-3 bg-gray-900/70 border border-gray-700/70 rounded-lg p-2.5">
+                                <div class="flex justify-between items-center text-xs mb-1.5">
+                                    <span class="font-bold text-amber-300">🍺 ${k.pours_served}${capLabel} pours</span>
+                                    <span class="text-gray-400">${k.tracked_orders} POS orders</span>
+                                </div>
+                                <div class="w-full h-1.5 bg-gray-800 rounded-full overflow-hidden">
+                                    <div class="h-full bg-amber-500" style="width: ${pct}%"></div>
+                                </div>
+                            </div>
+                        </div>
+
+                        ${(topBadge || kickBadge) ? `<div class="flex flex-wrap gap-1.5 mt-3 pt-2.5 border-t border-gray-700/60">${topBadge}${kickBadge}</div>` : ''}
+                    </div>
+                `;
+            }).join('');
+        }
+
+        function retapFromGraveyard(kegId) {
+            const k = kegGraveyardCache.find(x => x.id === kegId);
+            if (!k) return;
+            switchTab('menu');
+            openNewDrinkForm();
+            document.getElementById('form-mode-title').innerText = `🍺 Re-Tapping: ${k.item_name}`;
+            document.getElementById('new-item-name').value = k.item_name || '';
+            document.getElementById('new-item-category').value = k.category || 'Beer';
+            document.getElementById('new-item-container').value = 'Draft';
+            document.getElementById('new-item-max-inventory').value = k.max_pours || 40;
+            document.getElementById('new-item-inventory').value = k.max_pours || 40;
+            document.getElementById('new-item-abv').value = k.abv || '';
+            document.getElementById('new-item-cal').value = k.calories || '';
+            document.getElementById('new-item-notes').value = k.notes || '';
+        }
+
+        function deleteKegHistoryItem(kegId) {
+            const k = kegGraveyardCache.find(x => x.id === kegId);
+            const label = k ? k.item_name : 'this keg';
+            if (confirm(`Remove "${label}" from the Keg Graveyard? (Past guest orders and All-Time Favorites will still be preserved.)`)) {
+                fetch(`/api/kegs/history/${kegId}`, { method: 'DELETE' }).then(() => loadKegGraveyard());
+            }
+        }
+
+        // --- Retroactive Log Past Keg Modal ---
+        let pastKegModalOpen = false;
+        let pastKegSource = 'tap';
+        let backfillSourcesCache = { taps: [], deleted_drinks: [] };
+        let pastTapClickStage = 0;
+
+        function openLogPastKegModal() {
+            pastKegModalOpen = true;
+            pastTapClickStage = 0;
+            document.getElementById('past-item-name').value = '';
+            document.getElementById('past-item-category').value = 'Beer';
+            document.getElementById('past-tapped-date').value = '';
+            document.getElementById('past-kicked-date').value = '';
+            document.getElementById('past-max-pours').value = '';
+            document.getElementById('past-pours-served').value = '';
+            document.getElementById('past-abv').value = '';
+            document.getElementById('past-cal').value = '';
+            document.getElementById('past-notes').value = '';
+            document.getElementById('past-top-drinker').value = '';
+            document.getElementById('past-top-count').value = '';
+            document.getElementById('past-kicked-by').value = '';
+
+            const modal = document.getElementById('log-past-keg-modal');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+
+            fetch('/api/kegs/backfill_sources')
+                .then(r => r.json())
+                .then(data => {
+                    backfillSourcesCache = {
+                        taps: data.taps || [],
+                        deleted_drinks: data.deleted_drinks || []
+                    };
+                    populatePastKegSources();
+                    const hasTapOrders = backfillSourcesCache.taps.some(t => t.unarchived_pours > 0);
+                    const hasDeleted = backfillSourcesCache.deleted_drinks.length > 0;
+                    if (hasTapOrders) {
+                        setPastKegSource('tap');
+                    } else if (hasDeleted) {
+                        setPastKegSource('deleted');
+                    } else {
+                        setPastKegSource('manual');
+                    }
+                })
+                .catch(() => setPastKegSource('manual'));
+        }
+
+        function closeLogPastKegModal() {
+            pastKegModalOpen = false;
+            const modal = document.getElementById('log-past-keg-modal');
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+        }
+
+        function populatePastKegSources() {
+            const tapSelect = document.getElementById('past-tap-select');
+            const taps = backfillSourcesCache.taps;
+            if (taps.length === 0) {
+                tapSelect.innerHTML = '<option value="">No active Draft taps found</option>';
+            } else {
+                tapSelect.innerHTML = taps.map(t => {
+                    const range = t.first_date ? ` (${t.first_date} → ${t.last_date})` : '';
+                    return `<option value="${t.id}">${escapeHtml(t.item_name)} — ${t.unarchived_pours} unarchived pours${range}</option>`;
+                }).join('');
+            }
+
+            const delSelect = document.getElementById('past-deleted-select');
+            const deleted = backfillSourcesCache.deleted_drinks;
+            if (deleted.length === 0) {
+                delSelect.innerHTML = '<option value="">No unlinked deleted/off-menu drinks found</option>';
+            } else {
+                delSelect.innerHTML = '<option value="">-- Select a past drink --</option>' + deleted.map(d => {
+                    const dateRange = d.first_date === d.last_date ? d.first_date : `${d.first_date} → ${d.last_date}`;
+                    return `<option value="${escapeHtml(d.name)}">${escapeHtml(d.name)} — ${d.pours} pours (${dateRange})</option>`;
+                }).join('');
+            }
+        }
+
+        function setPastKegSource(src) {
+            pastKegSource = src;
+            const inactive = "py-2 px-2 rounded-lg text-xs sm:text-sm font-bold transition text-gray-400 hover:text-white";
+            document.getElementById('past-src-btn-tap').className = src === 'tap' ? "py-2 px-2 rounded-lg text-xs sm:text-sm font-bold transition bg-blue-600 text-white shadow" : inactive;
+            document.getElementById('past-src-btn-deleted').className = src === 'deleted' ? "py-2 px-2 rounded-lg text-xs sm:text-sm font-bold transition bg-purple-600 text-white shadow" : inactive;
+            document.getElementById('past-src-btn-manual').className = src === 'manual' ? "py-2 px-2 rounded-lg text-xs sm:text-sm font-bold transition bg-amber-600 text-white shadow" : inactive;
+
+            document.getElementById('past-panel-tap').classList.toggle('hidden', src !== 'tap');
+            document.getElementById('past-panel-deleted').classList.toggle('hidden', src !== 'deleted');
+            document.getElementById('past-manual-drinkers').classList.toggle('hidden', src !== 'manual');
+            document.getElementById('past-backfill-preview').classList.toggle('hidden', src === 'manual');
+
+            if (src === 'tap') {
+                onPastTapChanged();
+            } else if (src === 'deleted') {
+                onPastDeletedChanged();
+            }
+        }
+
+        function onPastTapChanged() {
+            const tapId = parseInt(document.getElementById('past-tap-select').value);
+            const tap = backfillSourcesCache.taps.find(t => t.id === tapId);
+            const daysWrap = document.getElementById('past-tap-days-wrap');
+            const daysEl = document.getElementById('past-tap-days');
+            pastTapClickStage = 0;
+
+            if (!tap || !tap.days || tap.days.length === 0) {
+                daysWrap.classList.add('hidden');
+                daysEl.innerHTML = '';
+            } else {
+                daysWrap.classList.remove('hidden');
+                if (tap.max_pours && !document.getElementById('past-max-pours').value) {
+                    document.getElementById('past-max-pours').value = tap.max_pours;
+                }
+                renderPastTapDayPills(tap);
+            }
+            refreshPastBackfillPreview();
+        }
+
+        function renderPastTapDayPills(tap) {
+            const daysEl = document.getElementById('past-tap-days');
+            const startD = document.getElementById('past-tapped-date').value;
+            const endD = document.getElementById('past-kicked-date').value;
+            daysEl.innerHTML = tap.days.map(d => {
+                const inRange = (!startD || d.date >= startD) && (!endD || d.date <= endD);
+                const cls = inRange && (startD || endD)
+                    ? 'bg-blue-600 text-white border-blue-400'
+                    : 'bg-gray-900 text-gray-300 border-gray-700 hover:border-blue-500';
+                return `<button type="button" onclick="pickPastTapDate('${d.date}')" class="px-2 py-1 rounded-lg border text-[11px] font-bold transition ${cls}">${d.date} <span class="opacity-80">(${d.pours})</span></button>`;
+            }).join('');
+        }
+
+        function pickPastTapDate(dateStr) {
+            const startInput = document.getElementById('past-tapped-date');
+            const endInput = document.getElementById('past-kicked-date');
+            if (pastTapClickStage === 0 || !startInput.value) {
+                startInput.value = dateStr;
+                endInput.value = dateStr;
+                pastTapClickStage = 1;
+            } else {
+                if (dateStr < startInput.value) {
+                    endInput.value = startInput.value;
+                    startInput.value = dateStr;
+                } else {
+                    endInput.value = dateStr;
+                }
+                pastTapClickStage = 0;
+            }
+            const tapId = parseInt(document.getElementById('past-tap-select').value);
+            const tap = backfillSourcesCache.taps.find(t => t.id === tapId);
+            if (tap) renderPastTapDayPills(tap);
+            refreshPastBackfillPreview();
+        }
+
+        function clearPastTapDates() {
+            document.getElementById('past-tapped-date').value = '';
+            document.getElementById('past-kicked-date').value = '';
+            pastTapClickStage = 0;
+            const tapId = parseInt(document.getElementById('past-tap-select').value);
+            const tap = backfillSourcesCache.taps.find(t => t.id === tapId);
+            if (tap) renderPastTapDayPills(tap);
+            refreshPastBackfillPreview();
+        }
+
+        function onPastDeletedChanged() {
+            const selName = document.getElementById('past-deleted-select').value;
+            const entry = backfillSourcesCache.deleted_drinks.find(d => d.name === selName);
+            if (entry) {
+                document.getElementById('past-item-name').value = entry.name;
+                document.getElementById('past-tapped-date').value = entry.first_date || '';
+                document.getElementById('past-kicked-date').value = entry.last_date || '';
+                document.getElementById('past-pours-served').value = entry.pours;
+            }
+            refreshPastBackfillPreview();
+        }
+
+        function refreshPastBackfillPreview() {
+            if (pastKegSource === 'manual') return;
+            const previewEl = document.getElementById('past-backfill-preview');
+            const startD = document.getElementById('past-tapped-date').value;
+            const endD = document.getElementById('past-kicked-date').value;
+
+            let qs = `source=${encodeURIComponent(pastKegSource)}`;
+            if (pastKegSource === 'tap') {
+                const tapId = document.getElementById('past-tap-select').value;
+                if (!tapId) {
+                    previewEl.innerHTML = '<span class="text-gray-400 italic">Select a Draft tap above to preview matching pours.</span>';
+                    return;
+                }
+                const tap = backfillSourcesCache.taps.find(t => t.id === parseInt(tapId));
+                if (tap) renderPastTapDayPills(tap);
+                qs += `&menu_id=${encodeURIComponent(tapId)}`;
+            } else if (pastKegSource === 'deleted') {
+                const delName = document.getElementById('past-deleted-select').value;
+                if (!delName) {
+                    previewEl.innerHTML = '<span class="text-gray-400 italic">Choose a deleted drink above to preview its historical pours.</span>';
+                    return;
+                }
+                qs += `&custom_item=${encodeURIComponent(delName)}`;
+            }
+            if (startD) qs += `&start_date=${encodeURIComponent(startD)}`;
+            if (endD) qs += `&end_date=${encodeURIComponent(endD)}`;
+
+            fetch(`/api/kegs/backfill_preview?${qs}`)
+                .then(r => r.json())
+                .then(data => {
+                    if (!data.tracked_orders || data.tracked_orders === 0) {
+                        previewEl.innerHTML = '<span class="text-red-300 font-semibold">⚠️ No matching unarchived served orders found for this selection/date range.</span>';
+                        return;
+                    }
+                    document.getElementById('past-pours-served').value = data.tracked_orders;
+                    let parts = [`<span class="text-emerald-300 font-bold">✅ ${data.tracked_orders} matching POS pours</span>`];
+                    if (data.first_date) {
+                        const range = data.first_date === data.last_date ? data.first_date : `${data.first_date} → ${data.last_date}`;
+                        parts.push(`<span class="text-gray-300">📅 ${range}</span>`);
+                    }
+                    if (data.top_drinker) {
+                        parts.push(`<span class="text-yellow-300 font-semibold">👑 ${escapeHtml(data.top_drinker)} (${data.top_drinker_count})</span>`);
+                    }
+                    if (data.last_pour_guest) {
+                        parts.push(`<span class="text-purple-300 font-semibold">💀 Last: ${escapeHtml(data.last_pour_guest)}</span>`);
+                    }
+                    previewEl.innerHTML = `<div class="flex flex-wrap items-center gap-x-3 gap-y-1">${parts.join('')}</div>`;
+                })
+                .catch(() => {});
+        }
+
+        function setPastKegCapacity(cap) {
+            document.getElementById('past-max-pours').value = cap;
+            if (!document.getElementById('past-pours-served').value) {
+                document.getElementById('past-pours-served').value = cap;
+            }
+        }
+
+        function pastKegLookup() {
+            const name = document.getElementById('past-item-name').value.trim();
+            if (!name) {
+                alert("Type the beer name first to look up its ABV and calories!");
+                return;
+            }
+            const query = encodeURIComponent(`${name} nutrition calories abv percent alcohol`);
+            window.open(`https://www.google.com/search?q=${query}`, '_blank');
+        }
+
+        function submitLogPastKeg() {
+            const itemName = document.getElementById('past-item-name').value.trim();
+            if (!itemName) {
+                alert("Please enter the beer name for this past keg!");
+                document.getElementById('past-item-name').focus();
+                return;
+            }
+
+            const maxRaw = document.getElementById('past-max-pours').value;
+            const poursRaw = document.getElementById('past-pours-served').value;
+            const payload = {
+                source: pastKegSource,
+                item_name: itemName,
+                category: document.getElementById('past-item-category').value,
+                abv: document.getElementById('past-abv').value.trim() || null,
+                calories: document.getElementById('past-cal').value.trim() || null,
+                notes: document.getElementById('past-notes').value.trim() || null,
+                max_pours: maxRaw !== '' ? parseInt(maxRaw) : null,
+                pours_served: poursRaw !== '' ? parseInt(poursRaw) : null,
+                tapped_date: document.getElementById('past-tapped-date').value || null,
+                kicked_date: document.getElementById('past-kicked-date').value || null
+            };
+
+            if (pastKegSource === 'tap') {
+                const tapId = parseInt(document.getElementById('past-tap-select').value);
+                if (!tapId) {
+                    alert("Please select a source Draft tap.");
+                    return;
+                }
+                payload.source_menu_id = tapId;
+            } else if (pastKegSource === 'deleted') {
+                const delName = document.getElementById('past-deleted-select').value;
+                if (!delName) {
+                    alert("Please select a deleted drink from the dropdown.");
+                    return;
+                }
+                payload.source_custom_item = delName;
+            } else {
+                const topName = document.getElementById('past-top-drinker').value.trim();
+                const topCntRaw = document.getElementById('past-top-count').value;
+                const kickName = document.getElementById('past-kicked-by').value.trim();
+                if (topName) payload.top_drinker = topName;
+                if (topCntRaw !== '') payload.top_drinker_count = parseInt(topCntRaw);
+                if (kickName) payload.last_pour_guest = kickName;
+            }
+
+            fetch('/api/kegs/history', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            })
+            .then(async res => {
+                if (!res.ok) {
+                    const err = await res.json().catch(() => ({}));
+                    throw new Error(err.detail || 'Failed to log past keg');
+                }
+                return res.json();
+            })
+            .then(() => {
+                closeLogPastKegModal();
+                loadKegGraveyard();
+                loadMenuAdmin();
+                loadDashboardData();
+            })
+            .catch(err => alert(err.message || 'Error logging past keg'));
         }
 
         function editGuestName(deviceId, oldName) {
@@ -1292,12 +2282,20 @@
             loadGuests();
         }
 
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') {
+                if (swapKegItemId !== null) closeSwapKegModal();
+                if (pastKegModalOpen) closeLogPastKegModal();
+            }
+        });
+
         loadThemeSetting();
         loadStatusToggles();
         loadDailyCode();
         loadSpecialsTitle();
         loadDashboardData();
         loadMenuAdmin();
+        loadKegGraveyard();
         setInterval(loadDashboardData, 1000);
         setInterval(updateTimers, 1000);
     </script>

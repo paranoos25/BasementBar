@@ -248,8 +248,19 @@
         let isPaused = false;
         let cycleState = 'leaderboard';
         let statsCache = { all_time: [], popular: [] };
+        let kegGraveyardCache = [];
         let currentTeam = 'none';
         let currentEventId = null;
+
+        function escapeDashHtml(str) {
+            if (str === null || str === undefined) return '';
+            return String(str)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
 
         function initDashSnow() {
             const container = document.getElementById('dash-snow-container');
@@ -400,6 +411,9 @@
             container.style.opacity = '0';
 
             setTimeout(() => {
+                if (cycleState === 'graveyard' && kegGraveyardCache.length === 0) {
+                    cycleState = 'leaderboard';
+                }
                 if (cycleState === 'leaderboard') {
                     let html = '<h2 class="text-4xl font-black text-yellow-400 mb-6 uppercase tracking-widest border-b-4 border-gray-700/80 pb-4 shrink-0">🏆 All-Time Heavy Hitters</h2><div class="flex-1 flex flex-col justify-between">';
                     if (statsCache.all_time.length === 0) {
@@ -414,7 +428,7 @@
                     container.innerHTML = html;
                     container.className = "flex-[5] bg-gray-800 rounded-3xl p-8 border-4 border-yellow-500 shadow-[0_0_30px_rgba(234,179,8,0.2)] flex flex-col overflow-hidden relative transition-all duration-500 opacity-100 themed-panel";
                     cycleState = 'popular';
-                } else {
+                } else if (cycleState === 'popular') {
                     let html = '<h2 class="text-4xl font-black text-purple-400 mb-6 uppercase tracking-widest border-b-4 border-gray-700/80 pb-4 shrink-0">🔥 All-Time Favorites</h2><div class="flex-1 flex flex-col justify-between">';
                     if (statsCache.popular.length === 0) {
                         html += '<div class="text-4xl text-gray-400 italic flex items-center justify-center h-full">No data yet</div>';
@@ -426,6 +440,19 @@
                     html += '</div>';
                     container.innerHTML = html;
                     container.className = "flex-[5] bg-gray-800 rounded-3xl p-8 border-4 border-purple-500 shadow-[0_0_30px_rgba(168,85,247,0.2)] flex flex-col overflow-hidden relative transition-all duration-500 themed-panel";
+                    cycleState = kegGraveyardCache.length > 0 ? 'graveyard' : 'leaderboard';
+                } else {
+                    let html = '<h2 class="text-4xl font-black text-amber-400 mb-6 uppercase tracking-widest border-b-4 border-gray-700/80 pb-4 shrink-0">🪦 Keg Graveyard</h2><div class="flex-1 flex flex-col justify-between">';
+                    kegGraveyardCache.slice(0, 4).forEach(k => {
+                        let subParts = [];
+                        if (k.kicked_at) subParts.push(`Kicked ${escapeDashHtml(k.kicked_at)}`);
+                        if (k.top_drinker) subParts.push(`👑 ${escapeDashHtml(k.top_drinker)}`);
+                        let subLine = subParts.length > 0 ? `<div class="text-2xl text-gray-400 font-semibold mt-1">${subParts.join(' • ')}</div>` : '';
+                        html += `<div class="flex justify-between items-center gap-4"><div class="flex-1 min-w-0"><div class="text-4xl font-bold text-gray-100 truncate">🍺 ${escapeDashHtml(k.item_name)}</div>${subLine}</div><span class="font-black text-amber-400 text-4xl bg-amber-900/40 px-4 py-2 rounded-xl border border-amber-700 shrink-0">${k.pours_served} Pours</span></div>`;
+                    });
+                    html += '</div>';
+                    container.innerHTML = html;
+                    container.className = "flex-[5] bg-gray-800 rounded-3xl p-8 border-4 border-amber-500 shadow-[0_0_30px_rgba(245,158,11,0.25)] flex flex-col overflow-hidden relative transition-all duration-500 opacity-100 themed-panel";
                     cycleState = 'leaderboard';
                 }
                 container.style.opacity = '1';
@@ -554,6 +581,10 @@
                         </div>
                     `;
                 });
+            }).catch(() => {});
+
+            fetch('/api/kegs/history').then(r => r.json()).then(data => {
+                kegGraveyardCache = data.kegs || [];
             }).catch(() => {});
         }
 

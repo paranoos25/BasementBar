@@ -76,6 +76,25 @@ def init_db():
     )
     cursor.execute("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT)")
     cursor.execute("CREATE TABLE IF NOT EXISTS banned_ips (ip TEXT PRIMARY KEY)")
+    cursor.execute(
+        "CREATE TABLE IF NOT EXISTS keg_history ("
+        "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+        "menu_id INTEGER, "
+        "item_name TEXT NOT NULL, "
+        "category TEXT, "
+        "abv TEXT, "
+        "calories TEXT, "
+        "notes TEXT, "
+        "max_pours INTEGER, "
+        "pours_remaining INTEGER, "
+        "pours_served INTEGER DEFAULT 0, "
+        "tracked_orders INTEGER DEFAULT 0, "
+        "tapped_at DATETIME, "
+        "kicked_at DATETIME DEFAULT CURRENT_TIMESTAMP, "
+        "top_drinker TEXT, "
+        "top_drinker_count INTEGER DEFAULT 0, "
+        "last_pour_guest TEXT)"
+    )
 
     # Schema migrations
     migrations = [
@@ -84,6 +103,10 @@ def init_db():
         "ALTER TABLE orders ADD COLUMN order_note TEXT",
         "ALTER TABLE orders ADD COLUMN custom_abv TEXT",
         "ALTER TABLE orders ADD COLUMN custom_calories TEXT",
+        "ALTER TABLE orders ADD COLUMN item_name_snapshot TEXT",
+        "ALTER TABLE orders ADD COLUMN abv_snapshot TEXT",
+        "ALTER TABLE orders ADD COLUMN calories_snapshot TEXT",
+        "ALTER TABLE orders ADD COLUMN keg_history_id INTEGER",
         "ALTER TABLE guests ADD COLUMN is_cut_off INTEGER DEFAULT 0",
         "ALTER TABLE guests ADD COLUMN ip_address TEXT",
         "ALTER TABLE guests ADD COLUMN location TEXT",
@@ -96,6 +119,7 @@ def init_db():
         "ALTER TABLE menu ADD COLUMN max_pours INTEGER",
         "ALTER TABLE menu ADD COLUMN current_pours INTEGER",
         "ALTER TABLE menu ADD COLUMN is_special INTEGER DEFAULT 0",
+        "ALTER TABLE menu ADD COLUMN tapped_at DATETIME",
     ]
     for sql in migrations:
         try:
@@ -103,9 +127,23 @@ def init_db():
         except sqlite3.OperationalError:
             pass
 
+    # Backfill tapped_at for existing Draft kegs using their earliest order (or current time)
+    cursor.execute(
+        """
+        UPDATE menu
+        SET tapped_at = COALESCE(
+            (SELECT MIN(timestamp) FROM orders WHERE orders.menu_id = menu.id AND orders.keg_history_id IS NULL),
+            CURRENT_TIMESTAMP
+        )
+        WHERE container = 'Draft' AND tapped_at IS NULL
+        """
+    )
+
     # Performance indexes for frequent polling queries
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status)")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_orders_guest_id ON orders(guest_id)")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_orders_menu_id ON orders(menu_id)")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_orders_keg_history_id ON orders(keg_history_id)")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_guests_device_id ON guests(device_id)")
 
     # Migrate legacy .txt files into SQLite settings if present
@@ -346,6 +384,36 @@ class ThemeModeRequest(BaseModel):
     theme: str
 
 
+class SwapKegRequest(BaseModel):
+    mode: str = "new"  # "new" | "same" | "retire"
+    item_name: Optional[str] = None
+    category: Optional[str] = None
+    abv: Optional[str] = None
+    calories: Optional[str] = None
+    notes: Optional[str] = None
+    max_inventory: Optional[int] = None
+    inventory: Optional[int] = None
+    keep_special: bool = False
+
+
+class ManualKegRequest(BaseModel):
+    source: str = "manual"  # "manual" | "tap" | "deleted"
+    item_name: str
+    category: Optional[str] = "Beer"
+    abv: Optional[str] = None
+    calories: Optional[str] = None
+    notes: Optional[str] = None
+    max_pours: Optional[int] = None
+    pours_served: Optional[int] = None
+    tapped_date: Optional[str] = None  # YYYY-MM-DD
+    kicked_date: Optional[str] = None  # YYYY-MM-DD
+    top_drinker: Optional[str] = None
+    top_drinker_count: Optional[int] = None
+    last_pour_guest: Optional[str] = None
+    source_menu_id: Optional[int] = None
+    source_custom_item: Optional[str] = None
+
+
 # --- HTML & Static File Routes ---
 @app.get("/")
 def serve_phone_menu():
@@ -519,6 +587,94 @@ def set_theme_setting(req: ThemeModeRequest, user: str = Depends(verify_bartende
     return {"status": "success", "theme": clean}
 
 
+# --- Keg Helper Utilities ---
+def _format_local_date(ts_str: Optional[str]) -> Optional[str]:
+    if not ts_str:
+        return None
+    try:
+        dt = datetime.strptime(ts_str[:19], "%Y-%m-%d %H:%M:%S")
+        return dt.strftime("%b %d, %Y").replace(" 0", " ")
+    except Exception:
+        return ts_str
+
+
+def _calc_days_between(start_str: Optional[str], end_str: Optional[str]) -> Optional[int]:
+    if not start_str or not end_str:
+        return None
+    try:
+        t1 = datetime.strptime(start_str[:19], "%Y-%m-%d %H:%M:%S")
+        t2 = datetime.strptime(end_str[:19], "%Y-%m-%d %H:%M:%S")
+        days = int((t2 - t1).total_seconds() // 86400)
+        return max(0, days)
+    except Exception:
+        return None
+
+
+def _compute_active_keg_stats(cursor, item_id: int, max_pours, current_pours, tapped_at):
+    cursor.execute(
+        """
+        SELECT COUNT(*)
+        FROM orders
+        WHERE menu_id = ? AND keg_history_id IS NULL AND status = 'served'
+        """,
+        (item_id,),
+    )
+    tracked_orders = cursor.fetchone()[0] or 0
+
+    cursor.execute(
+        """
+        SELECT guests.name, COUNT(orders.id) as cnt
+        FROM orders
+        JOIN guests ON orders.guest_id = guests.id
+        WHERE orders.menu_id = ? AND orders.keg_history_id IS NULL AND orders.status = 'served'
+        GROUP BY guests.id
+        ORDER BY cnt DESC, MAX(orders.timestamp) ASC
+        LIMIT 1
+        """,
+        (item_id,),
+    )
+    top_row = cursor.fetchone()
+    top_drinker = top_row[0] if top_row else None
+    top_drinker_count = top_row[1] if top_row else 0
+
+    cursor.execute(
+        """
+        SELECT guests.name
+        FROM orders
+        JOIN guests ON orders.guest_id = guests.id
+        WHERE orders.menu_id = ? AND orders.keg_history_id IS NULL AND orders.status = 'served'
+        ORDER BY orders.timestamp DESC, orders.id DESC
+        LIMIT 1
+        """,
+        (item_id,),
+    )
+    last_row = cursor.fetchone()
+    last_pour_guest = last_row[0] if last_row else None
+
+    effective_tapped_at = tapped_at
+    if not effective_tapped_at:
+        cursor.execute(
+            "SELECT MIN(timestamp) FROM orders WHERE menu_id = ? AND keg_history_id IS NULL",
+            (item_id,),
+        )
+        min_row = cursor.fetchone()
+        effective_tapped_at = min_row[0] if (min_row and min_row[0]) else None
+
+    pours_by_level = 0
+    if max_pours is not None and current_pours is not None:
+        pours_by_level = max(0, max_pours - current_pours)
+    pours_served = max(tracked_orders, pours_by_level)
+
+    return {
+        "tracked_orders": tracked_orders,
+        "pours_served": pours_served,
+        "top_drinker": top_drinker,
+        "top_drinker_count": top_drinker_count,
+        "last_pour_guest": last_pour_guest,
+        "tapped_at_utc": effective_tapped_at,
+    }
+
+
 # --- Menu & Inventory Routes ---
 @app.get("/menu")
 def get_menu():
@@ -526,7 +682,8 @@ def get_menu():
     cursor = conn.cursor()
     cursor.execute(
         "SELECT id, item_name, category, abv, calories, notes, container, "
-        "current_pours, max_pours, is_special FROM menu"
+        "current_pours, max_pours, is_special, "
+        "strftime('%Y-%m-%d %H:%M:%S', tapped_at, 'localtime') FROM menu"
     )
     drinks = [
         {
@@ -540,6 +697,7 @@ def get_menu():
             "current_pours": row[7],
             "max_pours": row[8],
             "is_special": bool(row[9]) if row[9] else False,
+            "tapped_at": _format_local_date(row[10]),
         }
         for row in cursor.fetchall()
     ]
@@ -553,11 +711,18 @@ def add_menu_item(item: MenuItemRequest, user: str = Depends(verify_bartender)):
     cursor = conn.cursor()
     max_p = item.max_inventory if item.max_inventory is not None else item.inventory
     curr_p = item.inventory if item.inventory is not None else max_p
-    cursor.execute(
-        "INSERT INTO menu (item_name, category, abv, calories, notes, container, max_pours, current_pours) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        (item.item_name, item.category, item.abv, item.calories, item.notes, item.container, max_p, curr_p),
-    )
+    if item.container == "Draft":
+        cursor.execute(
+            "INSERT INTO menu (item_name, category, abv, calories, notes, container, max_pours, current_pours, tapped_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)",
+            (item.item_name, item.category, item.abv, item.calories, item.notes, item.container, max_p, curr_p),
+        )
+    else:
+        cursor.execute(
+            "INSERT INTO menu (item_name, category, abv, calories, notes, container, max_pours, current_pours) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (item.item_name, item.category, item.abv, item.calories, item.notes, item.container, max_p, curr_p),
+        )
     conn.commit()
     conn.close()
     return {"message": "Menu item added"}
@@ -568,10 +733,11 @@ def edit_menu_item(item_id: int, item: MenuItemRequest, user: str = Depends(veri
     conn = get_db()
     cursor = conn.cursor()
     if item.inventory is not None or item.max_inventory is not None:
-        cursor.execute("SELECT max_pours, current_pours FROM menu WHERE id=?", (item_id,))
+        cursor.execute("SELECT max_pours, current_pours, tapped_at FROM menu WHERE id=?", (item_id,))
         row = cursor.fetchone()
         existing_max = row[0] if row else None
         existing_curr = row[1] if row else None
+        existing_tapped = row[2] if row else None
         max_p = (
             item.max_inventory
             if item.max_inventory is not None
@@ -584,11 +750,18 @@ def edit_menu_item(item_id: int, item: MenuItemRequest, user: str = Depends(veri
         )
         if item.container in ("Can", "Bottle") and curr_p is not None and max_p is not None and curr_p > max_p:
             max_p = curr_p
-        cursor.execute(
-            "UPDATE menu SET item_name=?, category=?, abv=?, calories=?, notes=?, "
-            "container=?, max_pours=?, current_pours=? WHERE id=?",
-            (item.item_name, item.category, item.abv, item.calories, item.notes, item.container, max_p, curr_p, item_id),
-        )
+        if item.container == "Draft" and not existing_tapped:
+            cursor.execute(
+                "UPDATE menu SET item_name=?, category=?, abv=?, calories=?, notes=?, "
+                "container=?, max_pours=?, current_pours=?, tapped_at=CURRENT_TIMESTAMP WHERE id=?",
+                (item.item_name, item.category, item.abv, item.calories, item.notes, item.container, max_p, curr_p, item_id),
+            )
+        else:
+            cursor.execute(
+                "UPDATE menu SET item_name=?, category=?, abv=?, calories=?, notes=?, "
+                "container=?, max_pours=?, current_pours=? WHERE id=?",
+                (item.item_name, item.category, item.abv, item.calories, item.notes, item.container, max_p, curr_p, item_id),
+            )
     else:
         cursor.execute(
             "UPDATE menu SET item_name=?, category=?, abv=?, calories=?, notes=?, container=? WHERE id=?",
@@ -603,10 +776,19 @@ def edit_menu_item(item_id: int, item: MenuItemRequest, user: str = Depends(veri
 def delete_menu_item(item_id: int, user: str = Depends(verify_bartender)):
     conn = get_db()
     cursor = conn.cursor()
-    cursor.execute("SELECT item_name FROM menu WHERE id = ?", (item_id,))
+    cursor.execute("SELECT item_name, abv, calories FROM menu WHERE id = ?", (item_id,))
     row = cursor.fetchone()
     if row:
-        cursor.execute("UPDATE orders SET custom_item = ? WHERE menu_id = ?", (row[0], item_id))
+        cursor.execute(
+            """
+            UPDATE orders
+            SET item_name_snapshot = COALESCE(item_name_snapshot, ?),
+                abv_snapshot = COALESCE(abv_snapshot, ?),
+                calories_snapshot = COALESCE(calories_snapshot, ?)
+            WHERE menu_id = ? AND custom_item IS NULL
+            """,
+            (row[0], row[1], row[2], item_id),
+        )
     cursor.execute("DELETE FROM menu WHERE id = ?", (item_id,))
     conn.commit()
     conn.close()
@@ -621,6 +803,590 @@ def reset_keg(item_id: int, user: str = Depends(verify_bartender)):
     conn.commit()
     conn.close()
     return {"message": "Keg reset"}
+
+
+@app.get("/api/menu/{item_id}/keg_stats")
+def get_active_keg_stats(item_id: int, user: str = Depends(verify_bartender)):
+    conn = get_db()
+    cursor = conn.cursor()
+    cursor.execute(
+        "SELECT id, item_name, category, abv, calories, notes, container, max_pours, current_pours, "
+        "tapped_at, strftime('%Y-%m-%d %H:%M:%S', tapped_at, 'localtime'), "
+        "strftime('%Y-%m-%d %H:%M:%S', CURRENT_TIMESTAMP, 'localtime') "
+        "FROM menu WHERE id = ?",
+        (item_id,),
+    )
+    row = cursor.fetchone()
+    if not row:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Menu item not found")
+
+    stats = _compute_active_keg_stats(cursor, item_id, row[7], row[8], row[9])
+    tapped_local = row[10]
+    if not tapped_local and stats["tapped_at_utc"]:
+        cursor.execute("SELECT strftime('%Y-%m-%d %H:%M:%S', ?, 'localtime')", (stats["tapped_at_utc"],))
+        tapped_local = cursor.fetchone()[0]
+    now_local = row[11]
+    conn.close()
+
+    return {
+        "id": row[0],
+        "item_name": row[1],
+        "category": row[2],
+        "abv": row[3],
+        "calories": row[4],
+        "notes": row[5],
+        "container": row[6],
+        "max_pours": row[7],
+        "current_pours": row[8],
+        "tracked_orders": stats["tracked_orders"],
+        "pours_served": stats["pours_served"],
+        "top_drinker": stats["top_drinker"],
+        "top_drinker_count": stats["top_drinker_count"],
+        "last_pour_guest": stats["last_pour_guest"],
+        "tapped_at": _format_local_date(tapped_local),
+        "days_on_tap": _calc_days_between(tapped_local, now_local),
+    }
+
+
+@app.post("/api/menu/{item_id}/swap_keg")
+def swap_keg(item_id: int, req: SwapKegRequest, user: str = Depends(verify_bartender)):
+    mode = (req.mode or "new").strip().lower()
+    if mode not in ("new", "same", "retire"):
+        raise HTTPException(status_code=400, detail="Invalid swap mode")
+    if mode == "new" and (not req.item_name or not req.item_name.strip()):
+        raise HTTPException(status_code=400, detail="New beer name is required")
+
+    conn = get_db()
+    cursor = conn.cursor()
+    cursor.execute(
+        "SELECT item_name, category, abv, calories, notes, container, max_pours, current_pours, tapped_at, is_special "
+        "FROM menu WHERE id = ?",
+        (item_id,),
+    )
+    row = cursor.fetchone()
+    if not row:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Menu item not found")
+
+    old_name, old_cat, old_abv, old_cal, old_notes, old_container, old_max, old_curr, old_tapped, old_special = row
+    stats = _compute_active_keg_stats(cursor, item_id, old_max, old_curr, old_tapped)
+    tapped_utc = stats["tapped_at_utc"]
+
+    # 1. Archive the outgoing keg into keg_history
+    cursor.execute(
+        """
+        INSERT INTO keg_history (
+            menu_id, item_name, category, abv, calories, notes,
+            max_pours, pours_remaining, pours_served, tracked_orders,
+            tapped_at, kicked_at, top_drinker, top_drinker_count, last_pour_guest
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP), CURRENT_TIMESTAMP, ?, ?, ?)
+        """,
+        (
+            item_id,
+            old_name,
+            old_cat,
+            old_abv,
+            old_cal,
+            old_notes,
+            old_max,
+            old_curr,
+            stats["pours_served"],
+            stats["tracked_orders"],
+            tapped_utc,
+            stats["top_drinker"],
+            stats["top_drinker_count"],
+            stats["last_pour_guest"],
+        ),
+    )
+    archived_id = cursor.lastrowid
+
+    # 2. Freeze historical orders from this keg run so they permanently keep old name/ABV/calories
+    cursor.execute(
+        """
+        UPDATE orders
+        SET item_name_snapshot = COALESCE(item_name_snapshot, ?),
+            abv_snapshot = COALESCE(abv_snapshot, ?),
+            calories_snapshot = COALESCE(calories_snapshot, ?),
+            keg_history_id = ?
+        WHERE menu_id = ? AND keg_history_id IS NULL
+        """,
+        (old_name, old_abv, old_cal, archived_id, item_id),
+    )
+
+    # 3. Update or retire the menu slot
+    if mode == "retire":
+        cursor.execute("DELETE FROM menu WHERE id = ?", (item_id,))
+    elif mode == "same":
+        new_max = req.max_inventory if req.max_inventory is not None else old_max
+        new_curr = req.inventory if req.inventory is not None else new_max
+        cursor.execute(
+            "UPDATE menu SET max_pours = ?, current_pours = ?, tapped_at = CURRENT_TIMESTAMP WHERE id = ?",
+            (new_max, new_curr, item_id),
+        )
+    else:
+        new_name = req.item_name.strip()
+        new_cat = (req.category or old_cat or "Beer").strip()
+        new_max = req.max_inventory if req.max_inventory is not None else (req.inventory if req.inventory is not None else old_max)
+        new_curr = req.inventory if req.inventory is not None else new_max
+        new_special = 1 if req.keep_special else 0
+        cursor.execute(
+            """
+            UPDATE menu
+            SET item_name = ?, category = ?, abv = ?, calories = ?, notes = ?,
+                container = 'Draft', max_pours = ?, current_pours = ?,
+                is_special = ?, tapped_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+            """,
+            (
+                new_name,
+                new_cat,
+                req.abv.strip() if req.abv else None,
+                req.calories.strip() if req.calories else None,
+                req.notes.strip() if req.notes else None,
+                new_max,
+                new_curr,
+                new_special,
+                item_id,
+            ),
+        )
+
+    conn.commit()
+    conn.close()
+    return {
+        "status": "success",
+        "mode": mode,
+        "archived_keg_id": archived_id,
+        "archived_name": old_name,
+        "pours_served": stats["pours_served"],
+    }
+
+
+@app.get("/api/kegs/history")
+def get_keg_history():
+    conn = get_db()
+    cursor = conn.cursor()
+    cursor.execute(
+        """
+        SELECT id, item_name, category, abv, calories, notes,
+               max_pours, pours_remaining, pours_served, tracked_orders,
+               strftime('%Y-%m-%d %H:%M:%S', tapped_at, 'localtime'),
+               strftime('%Y-%m-%d %H:%M:%S', kicked_at, 'localtime'),
+               top_drinker, top_drinker_count, last_pour_guest
+        FROM keg_history
+        ORDER BY kicked_at DESC, id DESC
+        """
+    )
+    rows = cursor.fetchall()
+
+    kegs = []
+    total_pours = 0
+    kicker_counts = {}
+    for r in rows:
+        pours = r[8] or 0
+        total_pours += pours
+        if r[14]:
+            kicker_counts[r[14]] = kicker_counts.get(r[14], 0) + 1
+        kegs.append(
+            {
+                "id": r[0],
+                "item_name": r[1],
+                "category": r[2],
+                "abv": r[3],
+                "calories": r[4],
+                "notes": r[5],
+                "max_pours": r[6],
+                "pours_remaining": r[7],
+                "pours_served": pours,
+                "tracked_orders": r[9] or 0,
+                "tapped_at": _format_local_date(r[10]),
+                "kicked_at": _format_local_date(r[11]),
+                "days_on_tap": _calc_days_between(r[10], r[11]),
+                "top_drinker": r[12],
+                "top_drinker_count": r[13] or 0,
+                "last_pour_guest": r[14],
+            }
+        )
+
+    # All-time archived draft MVP across retired kegs
+    cursor.execute(
+        """
+        SELECT guests.name, COUNT(orders.id) as cnt
+        FROM orders
+        JOIN guests ON orders.guest_id = guests.id
+        WHERE orders.keg_history_id IS NOT NULL AND orders.status = 'served'
+        GROUP BY guests.id
+        ORDER BY cnt DESC
+        LIMIT 1
+        """
+    )
+    mvp_row = cursor.fetchone()
+    mvp_drinker = {"name": mvp_row[0], "pours": mvp_row[1]} if mvp_row else None
+    if not mvp_drinker and kegs:
+        manual_mvp = {}
+        for k in kegs:
+            if k["top_drinker"] and k["top_drinker_count"]:
+                manual_mvp[k["top_drinker"]] = manual_mvp.get(k["top_drinker"], 0) + k["top_drinker_count"]
+        if manual_mvp:
+            m_name, m_cnt = max(manual_mvp.items(), key=lambda x: x[1])
+            mvp_drinker = {"name": m_name, "pours": m_cnt}
+
+    top_kicker = None
+    if kicker_counts:
+        k_name, k_cnt = max(kicker_counts.items(), key=lambda x: x[1])
+        top_kicker = {"name": k_name, "kicks": k_cnt}
+
+    conn.close()
+    return {
+        "kegs": kegs,
+        "summary": {
+            "total_kegs": len(kegs),
+            "total_pours": total_pours,
+            "mvp_drinker": mvp_drinker,
+            "top_kicker": top_kicker,
+        },
+    }
+
+
+def _date_to_utc_ts(cursor, date_str: Optional[str]) -> Optional[str]:
+    if not date_str:
+        return None
+    clean = date_str.strip()[:10]
+    if not re.match(r"^\d{4}-\d{2}-\d{2}$", clean):
+        return None
+    # Use local noon so timezone conversion never shifts the calendar date
+    cursor.execute("SELECT datetime(?, 'utc')", (f"{clean} 12:00:00",))
+    row = cursor.fetchone()
+    return row[0] if row else None
+
+
+def _compute_backfill_stats(
+    cursor,
+    source: str,
+    menu_id: Optional[int],
+    custom_item: Optional[str],
+    start_date: Optional[str],
+    end_date: Optional[str],
+):
+    where_parts = ["orders.keg_history_id IS NULL"]
+    params = []
+
+    if source == "tap":
+        if menu_id is None:
+            return None
+        where_parts.append("orders.menu_id = ?")
+        params.append(menu_id)
+    elif source == "deleted":
+        if not custom_item:
+            return None
+        where_parts.append("orders.custom_item = ?")
+        params.append(custom_item)
+    else:
+        return None
+
+    if start_date and re.match(r"^\d{4}-\d{2}-\d{2}$", start_date.strip()[:10]):
+        where_parts.append("DATE(orders.timestamp, 'localtime') >= ?")
+        params.append(start_date.strip()[:10])
+    if end_date and re.match(r"^\d{4}-\d{2}-\d{2}$", end_date.strip()[:10]):
+        where_parts.append("DATE(orders.timestamp, 'localtime') <= ?")
+        params.append(end_date.strip()[:10])
+
+    where_sql = " AND ".join(where_parts)
+    served_where = where_sql + " AND orders.status = 'served'"
+
+    cursor.execute(
+        f"SELECT COUNT(*), MIN(orders.timestamp), MAX(orders.timestamp), "
+        f"MIN(DATE(orders.timestamp, 'localtime')), MAX(DATE(orders.timestamp, 'localtime')) "
+        f"FROM orders WHERE {served_where}",
+        params,
+    )
+    cnt, min_ts, max_ts, first_date, last_date = cursor.fetchone()
+    cnt = cnt or 0
+
+    cursor.execute(
+        f"""
+        SELECT guests.name, COUNT(orders.id) as cnt
+        FROM orders
+        JOIN guests ON orders.guest_id = guests.id
+        WHERE {served_where}
+        GROUP BY guests.id
+        ORDER BY cnt DESC, MAX(orders.timestamp) ASC
+        LIMIT 1
+        """,
+        params,
+    )
+    top_row = cursor.fetchone()
+
+    cursor.execute(
+        f"""
+        SELECT guests.name
+        FROM orders
+        JOIN guests ON orders.guest_id = guests.id
+        WHERE {served_where}
+        ORDER BY orders.timestamp DESC, orders.id DESC
+        LIMIT 1
+        """,
+        params,
+    )
+    last_row = cursor.fetchone()
+
+    return {
+        "where_sql": where_sql,
+        "params": params,
+        "tracked_orders": cnt,
+        "min_ts_utc": min_ts,
+        "max_ts_utc": max_ts,
+        "first_date": first_date,
+        "last_date": last_date,
+        "top_drinker": top_row[0] if top_row else None,
+        "top_drinker_count": top_row[1] if top_row else 0,
+        "last_pour_guest": last_row[0] if last_row else None,
+    }
+
+
+@app.get("/api/kegs/backfill_sources")
+def get_keg_backfill_sources(user: str = Depends(verify_bartender)):
+    conn = get_db()
+    cursor = conn.cursor()
+
+    # Active Draft taps with unarchived pour breakdown by date
+    cursor.execute(
+        "SELECT id, item_name, max_pours, current_pours FROM menu WHERE container = 'Draft' ORDER BY id ASC"
+    )
+    taps = []
+    for m_id, m_name, m_max, m_curr in cursor.fetchall():
+        cursor.execute(
+            """
+            SELECT DATE(timestamp, 'localtime') as d, COUNT(*) as cnt
+            FROM orders
+            WHERE menu_id = ? AND keg_history_id IS NULL AND status = 'served'
+            GROUP BY d
+            ORDER BY d ASC
+            """,
+            (m_id,),
+        )
+        day_rows = cursor.fetchall()
+        days = [{"date": r[0], "pours": r[1]} for r in day_rows if r[0]]
+        total_unarchived = sum(d["pours"] for d in days)
+        taps.append(
+            {
+                "id": m_id,
+                "item_name": m_name,
+                "max_pours": m_max,
+                "current_pours": m_curr,
+                "unarchived_pours": total_unarchived,
+                "first_date": days[0]["date"] if days else None,
+                "last_date": days[-1]["date"] if days else None,
+                "days": days,
+            }
+        )
+
+    # Deleted / custom_item drinks in orders that aren't linked to any archived keg yet
+    cursor.execute(
+        """
+        SELECT custom_item, COUNT(*) as cnt,
+               MIN(DATE(timestamp, 'localtime')) as first_d,
+               MAX(DATE(timestamp, 'localtime')) as last_d
+        FROM orders
+        WHERE custom_item IS NOT NULL AND TRIM(custom_item) != ''
+          AND keg_history_id IS NULL AND status = 'served'
+        GROUP BY custom_item
+        ORDER BY cnt DESC, first_d ASC
+        """
+    )
+    deleted_drinks = [
+        {"name": r[0], "pours": r[1], "first_date": r[2], "last_date": r[3]}
+        for r in cursor.fetchall()
+    ]
+
+    conn.close()
+    return {"taps": taps, "deleted_drinks": deleted_drinks}
+
+
+@app.get("/api/kegs/backfill_preview")
+def preview_keg_backfill(
+    source: str,
+    menu_id: Optional[int] = None,
+    custom_item: Optional[str] = None,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    user: str = Depends(verify_bartender),
+):
+    conn = get_db()
+    cursor = conn.cursor()
+    stats = _compute_backfill_stats(cursor, source, menu_id, custom_item, start_date, end_date)
+    conn.close()
+    if not stats:
+        return {
+            "tracked_orders": 0,
+            "first_date": None,
+            "last_date": None,
+            "top_drinker": None,
+            "top_drinker_count": 0,
+            "last_pour_guest": None,
+        }
+    return {
+        "tracked_orders": stats["tracked_orders"],
+        "first_date": stats["first_date"],
+        "last_date": stats["last_date"],
+        "top_drinker": stats["top_drinker"],
+        "top_drinker_count": stats["top_drinker_count"],
+        "last_pour_guest": stats["last_pour_guest"],
+    }
+
+
+@app.post("/api/kegs/history")
+def log_past_keg(req: ManualKegRequest, user: str = Depends(verify_bartender)):
+    clean_name = (req.item_name or "").strip()
+    if not clean_name:
+        raise HTTPException(status_code=400, detail="Beer name is required")
+
+    source = (req.source or "manual").strip().lower()
+    if source not in ("manual", "tap", "deleted"):
+        raise HTTPException(status_code=400, detail="Invalid source")
+
+    conn = get_db()
+    cursor = conn.cursor()
+
+    clean_cat = (req.category or "Beer").strip() or "Beer"
+    clean_abv = req.abv.strip() if req.abv else None
+    clean_cal = req.calories.strip() if req.calories else None
+    clean_notes = req.notes.strip() if req.notes else None
+
+    tapped_utc = _date_to_utc_ts(cursor, req.tapped_date)
+    kicked_utc = _date_to_utc_ts(cursor, req.kicked_date)
+
+    tracked_orders = 0
+    top_drinker = req.top_drinker.strip() if req.top_drinker else None
+    top_drinker_count = req.top_drinker_count or 0
+    last_pour_guest = req.last_pour_guest.strip() if req.last_pour_guest else None
+    backfill_stats = None
+
+    if source in ("tap", "deleted"):
+        backfill_stats = _compute_backfill_stats(
+            cursor,
+            source,
+            req.source_menu_id,
+            req.source_custom_item,
+            req.tapped_date,
+            req.kicked_date,
+        )
+        if not backfill_stats or backfill_stats["tracked_orders"] == 0:
+            conn.close()
+            raise HTTPException(
+                status_code=400,
+                detail="No matching unarchived served orders found for that selection/date range.",
+            )
+        tracked_orders = backfill_stats["tracked_orders"]
+        if not tapped_utc:
+            tapped_utc = backfill_stats["min_ts_utc"]
+        if not kicked_utc:
+            kicked_utc = backfill_stats["max_ts_utc"]
+        if not top_drinker:
+            top_drinker = backfill_stats["top_drinker"]
+            top_drinker_count = backfill_stats["top_drinker_count"]
+        if not last_pour_guest:
+            last_pour_guest = backfill_stats["last_pour_guest"]
+
+    pours_served = req.pours_served if req.pours_served is not None else (
+        tracked_orders if tracked_orders > 0 else (req.max_pours or 0)
+    )
+    max_pours = req.max_pours
+    pours_remaining = max(0, max_pours - pours_served) if (max_pours is not None and max_pours >= pours_served) else 0
+
+    cursor.execute(
+        """
+        INSERT INTO keg_history (
+            menu_id, item_name, category, abv, calories, notes,
+            max_pours, pours_remaining, pours_served, tracked_orders,
+            tapped_at, kicked_at, top_drinker, top_drinker_count, last_pour_guest
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP), COALESCE(?, CURRENT_TIMESTAMP), ?, ?, ?)
+        """,
+        (
+            req.source_menu_id if source == "tap" else None,
+            clean_name,
+            clean_cat,
+            clean_abv,
+            clean_cal,
+            clean_notes,
+            max_pours,
+            pours_remaining,
+            pours_served,
+            tracked_orders,
+            tapped_utc,
+            kicked_utc,
+            top_drinker,
+            top_drinker_count,
+            last_pour_guest,
+        ),
+    )
+    new_keg_id = cursor.lastrowid
+
+    # Retroactively link & snapshot matching historical orders
+    if source == "tap" and backfill_stats:
+        cursor.execute(
+            f"""
+            UPDATE orders
+            SET item_name_snapshot = ?,
+                abv_snapshot = COALESCE(?, abv_snapshot),
+                calories_snapshot = COALESCE(?, calories_snapshot),
+                keg_history_id = ?
+            WHERE {backfill_stats['where_sql']}
+            """,
+            [clean_name, clean_abv, clean_cal, new_keg_id] + backfill_stats["params"],
+        )
+        # Refresh the active tap's tapped_at to its earliest remaining unarchived order
+        cursor.execute(
+            """
+            UPDATE menu
+            SET tapped_at = COALESCE(
+                (SELECT MIN(timestamp) FROM orders WHERE orders.menu_id = menu.id AND orders.keg_history_id IS NULL),
+                tapped_at
+            )
+            WHERE id = ?
+            """,
+            (req.source_menu_id,),
+        )
+    elif source == "deleted" and backfill_stats:
+        cursor.execute(
+            f"""
+            UPDATE orders
+            SET item_name_snapshot = ?,
+                abv_snapshot = COALESCE(?, abv_snapshot),
+                calories_snapshot = COALESCE(?, calories_snapshot),
+                custom_item = NULL,
+                keg_history_id = ?
+            WHERE {backfill_stats['where_sql']}
+            """,
+            [clean_name, clean_abv, clean_cal, new_keg_id] + backfill_stats["params"],
+        )
+
+    conn.commit()
+    conn.close()
+    return {
+        "status": "success",
+        "keg_id": new_keg_id,
+        "item_name": clean_name,
+        "tracked_orders": tracked_orders,
+        "pours_served": pours_served,
+    }
+
+
+@app.delete("/api/kegs/history/{keg_id}")
+def delete_keg_history(keg_id: int, user: str = Depends(verify_bartender)):
+    conn = get_db()
+    cursor = conn.cursor()
+    # Detach archived orders from the tap's menu_id so they keep their snapshots without leaking into the current keg
+    cursor.execute(
+        "UPDATE orders SET menu_id = NULL, keg_history_id = NULL WHERE keg_history_id = ?",
+        (keg_id,),
+    )
+    cursor.execute("DELETE FROM keg_history WHERE id = ?", (keg_id,))
+    conn.commit()
+    conn.close()
+    return {"status": "success", "message": "Keg history entry deleted"}
 
 
 @app.post("/api/menu/{item_id}/adjust")
@@ -712,8 +1478,11 @@ def place_order(order: OrderRequest, request: Request):
             return {"status": "error", "message": "Access denied. Your network has been permanently blocked."}
 
     # Check if a menu item is already out of stock before placing order
+    snap_name = None
+    snap_abv = None
+    snap_cal = None
     if order.menu_id is not None:
-        cursor.execute("SELECT item_name, current_pours FROM menu WHERE id = ?", (order.menu_id,))
+        cursor.execute("SELECT item_name, current_pours, abv, calories FROM menu WHERE id = ?", (order.menu_id,))
         m_row = cursor.fetchone()
         if not m_row:
             conn.close()
@@ -721,6 +1490,7 @@ def place_order(order: OrderRequest, request: Request):
         if m_row[1] is not None and m_row[1] <= 0:
             conn.close()
             return {"status": "error", "message": f"Sorry, {m_row[0]} just sold out!"}
+        snap_name, _, snap_abv, snap_cal = m_row
 
     cursor.execute("SELECT id, is_cut_off FROM guests WHERE device_id = ?", (order.device_id,))
     guest = cursor.fetchone()
@@ -760,9 +1530,20 @@ def place_order(order: OrderRequest, request: Request):
             return {"status": "error", "message": "Slow down! The bartender is still making your last drink."}
 
     cursor.execute(
-        "INSERT INTO orders (guest_id, menu_id, custom_item, order_note, custom_abv, custom_calories) "
-        "VALUES (?, ?, ?, ?, ?, ?)",
-        (guest_id, order.menu_id, order.custom_item, order.order_note, order.custom_abv, order.custom_calories),
+        "INSERT INTO orders (guest_id, menu_id, custom_item, order_note, custom_abv, custom_calories, "
+        "item_name_snapshot, abv_snapshot, calories_snapshot) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            guest_id,
+            order.menu_id,
+            order.custom_item,
+            order.order_note,
+            order.custom_abv,
+            order.custom_calories,
+            snap_name,
+            snap_abv,
+            snap_cal,
+        ),
     )
     conn.commit()
     conn.close()
@@ -775,7 +1556,8 @@ def get_active_orders():
     cursor = conn.cursor()
     cursor.execute(
         """
-        SELECT orders.id, guests.name, COALESCE(orders.custom_item, menu.item_name, 'Removed Drink'),
+        SELECT orders.id, guests.name,
+               COALESCE(orders.custom_item, orders.item_name_snapshot, menu.item_name, 'Removed Drink'),
                strftime('%m/%d %H:%M', orders.timestamp, 'localtime'), orders.timestamp, orders.order_note
         FROM orders
         LEFT JOIN guests ON orders.guest_id = guests.id
@@ -804,7 +1586,8 @@ def get_order_history(date: Optional[str] = None):
     conn = get_db()
     cursor = conn.cursor()
     base_query = """
-        SELECT orders.id, guests.name, COALESCE(orders.custom_item, menu.item_name, 'Removed Drink'),
+        SELECT orders.id, guests.name,
+               COALESCE(orders.custom_item, orders.item_name_snapshot, menu.item_name, 'Removed Drink'),
                strftime('%m/%d %H:%M', orders.timestamp, 'localtime')
         FROM orders
         LEFT JOIN guests ON orders.guest_id = guests.id
@@ -831,9 +1614,9 @@ def serve_order(order_id: int, user: str = Depends(verify_bartender)):
     conn = get_db()
     cursor = conn.cursor()
 
-    cursor.execute("SELECT menu_id FROM orders WHERE id = ?", (order_id,))
+    cursor.execute("SELECT menu_id, keg_history_id FROM orders WHERE id = ?", (order_id,))
     row = cursor.fetchone()
-    if row and row[0]:
+    if row and row[0] and row[1] is None:
         cursor.execute(
             "UPDATE menu SET current_pours = current_pours - 1 "
             "WHERE id = ? AND current_pours IS NOT NULL AND current_pours > 0",
@@ -932,7 +1715,8 @@ def get_guest_history(device_id: str, guest_name: Optional[str] = None, date: Op
     today_count = cursor.fetchone()[0]
 
     base_query = """
-        SELECT orders.id, COALESCE(orders.custom_item, menu.item_name, 'Removed Drink'),
+        SELECT orders.id,
+               COALESCE(orders.custom_item, orders.item_name_snapshot, menu.item_name, 'Removed Drink'),
                strftime('%m/%d %H:%M', orders.timestamp, 'localtime'), orders.status, orders.reject_reason
         FROM orders
         JOIN guests ON orders.guest_id = guests.id
@@ -1049,7 +1833,7 @@ def get_stats():
 
     cursor.execute(
         """
-        SELECT COALESCE(orders.custom_item, menu.item_name, 'Removed Drink') as drink_name,
+        SELECT COALESCE(orders.custom_item, orders.item_name_snapshot, menu.item_name, 'Removed Drink') as drink_name,
                COUNT(orders.id) as count
         FROM orders LEFT JOIN menu ON orders.menu_id = menu.id
         WHERE orders.status != 'rejected'
@@ -1073,8 +1857,8 @@ def get_stats():
 
     cursor.execute(
         """
-        SELECT guests.name, COALESCE(orders.custom_abv, menu.abv),
-               COALESCE(orders.custom_calories, menu.calories),
+        SELECT guests.name, COALESCE(orders.custom_abv, orders.abv_snapshot, menu.abv),
+               COALESCE(orders.custom_calories, orders.calories_snapshot, menu.calories),
                strftime('%Y-%m-%d %H:%M:%S', orders.timestamp, 'localtime'), orders.custom_item
         FROM orders JOIN guests ON orders.guest_id = guests.id
         LEFT JOIN menu ON orders.menu_id = menu.id
