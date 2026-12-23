@@ -260,6 +260,8 @@
         let kegGraveyardSummary = {};
         let currentTeam = 'none';
         let currentEventId = null;
+        let currentBarStatus = 'open';
+        let lastShameText = '';
 
         function escapeDashHtml(str) {
             if (str === null || str === undefined) return '';
@@ -357,9 +359,18 @@
         }
 
         function fetchPasscode() {
-            fetch('/api/settings/code').then(r => r.json()).then(data => {
+            Promise.all([
+                fetch('/api/settings/code').then(r => r.json()),
+                fetch('/api/settings/status').then(r => r.json()).catch(() => ({}))
+            ]).then(([data, statusData]) => {
+                if (statusData && statusData.bar_status) {
+                    currentBarStatus = statusData.bar_status;
+                }
                 const el = document.getElementById('display-passcode');
-                if (data.code && data.code.trim() !== '') {
+                if (currentBarStatus === 'closed') {
+                    el.innerText = "CLOSED";
+                    el.className = "text-8xl font-black text-red-400 tracking-widest uppercase break-all text-center";
+                } else if (data.code && data.code.trim() !== '') {
                     el.innerText = data.code;
                     el.className = "text-8xl font-black text-white tracking-widest uppercase break-all text-center";
                 } else {
@@ -474,7 +485,13 @@
                 }
             }).catch(() => {});
 
-            fetch('/api/stats').then(r => r.json()).then(data => {
+            Promise.all([
+                fetch('/api/stats').then(r => r.json()),
+                fetch('/api/settings/status').then(r => r.json()).catch(() => ({}))
+            ]).then(([data, statusData]) => {
+                if (statusData && statusData.bar_status) {
+                    currentBarStatus = statusData.bar_status;
+                }
                 const tt = document.getElementById('tonight-tab');
                 tt.innerHTML = '';
                 if (data.tonight.length === 0) {
@@ -531,12 +548,16 @@
                     });
                 }
 
-                let shameText = "🍾 BAR IS OPEN! NO OFFENSES YET.";
+                const isClosed = currentBarStatus === 'closed';
+                let shameText = isClosed
+                    ? "🔴 BAR IS CURRENTLY CLOSED — SEE YOU NEXT GAME DAY!"
+                    : "🍾 BAR IS OPEN! NO OFFENSES YET.";
                 const ticker = document.getElementById('shame-ticker');
                 let itemCount = 1;
 
                 if (data.wall_of_shame.cut_offs.length > 0 || data.wall_of_shame.rejects.length > 0) {
                     let items = [];
+                    if (isClosed) items.push("🔴 BAR IS CURRENTLY CLOSED 🔴");
                     data.wall_of_shame.cut_offs.forEach(name => items.push(`🚫 CUT OFF: ${name} 🚫`));
                     data.wall_of_shame.rejects.forEach(r => items.push(`❌ REJECTED - ${r.name}: "${r.reason}"`));
 
@@ -546,8 +567,11 @@
                     shameText = shameText + " ••• " + shameText + " ••• " + shameText;
                 }
 
-                ticker.innerHTML = shameText;
-                ticker.style.animationDuration = `${Math.max(25, itemCount * 7)}s`;
+                if (shameText !== lastShameText) {
+                    lastShameText = shameText;
+                    ticker.innerHTML = shameText;
+                    ticker.style.animationDuration = `${Math.max(25, itemCount * 7)}s`;
+                }
             }).catch(() => {});
         }
 
