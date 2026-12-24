@@ -197,10 +197,15 @@
             </div>
         </div>
 
-        <!-- VIEW 3: GAME DAY AWARDS -->
-        <div id="view-awards" class="absolute inset-0 flex flex-col p-8 opacity-0 pointer-events-none transition-opacity duration-1000 z-10">
-            <h2 class="text-6xl font-black text-yellow-400 tracking-widest uppercase mb-10 text-center drop-shadow-lg">🏆 Tonight's Awards 🏆</h2>
-            <div id="awards-grid" class="flex-1 grid grid-cols-2 gap-8 content-start"></div>
+        <!-- VIEW 3: GAME DAY AWARDS & HALL OF FAME -->
+        <div id="view-awards" class="absolute inset-0 flex flex-col p-8 opacity-0 pointer-events-none transition-opacity duration-1000 z-10 gap-6 overflow-hidden">
+            <div class="text-center shrink-0">
+                <h2 id="awards-main-title" class="text-6xl font-black text-yellow-400 tracking-widest uppercase drop-shadow-lg">🏆 Tonight's Awards 🏆</h2>
+                <p id="awards-subtitle" class="hidden text-2xl font-bold text-gray-300 mt-2 tracking-wide"></p>
+            </div>
+            <div id="awards-mvp" class="hidden shrink-0"></div>
+            <div id="awards-grid" class="flex-1 grid grid-cols-2 gap-6 min-h-0"></div>
+            <div id="awards-records" class="hidden shrink-0"></div>
         </div>
 
         <!-- VIEW 4: KEG GRAVEYARD -->
@@ -529,24 +534,7 @@
                     liquidTitle.className = "text-6xl font-black themed-header-text tracking-widest uppercase mb-8";
                 }
 
-                const aw = document.getElementById('awards-grid');
-                aw.innerHTML = '';
-                if (data.superlatives.length === 0) {
-                    aw.innerHTML = '<div class="col-span-2 text-4xl text-gray-400 italic flex items-center justify-center h-full mt-20">Start pouring to unlock awards!</div>';
-                } else {
-                    data.superlatives.forEach(s => {
-                        aw.innerHTML += `
-                            <div class="bg-gray-800 border-4 border-yellow-600 rounded-3xl p-6 shadow-xl flex items-center gap-6 themed-panel">
-                                <div class="text-7xl">${s.emoji}</div>
-                                <div class="flex-1 overflow-hidden">
-                                    <h3 class="text-3xl font-black text-yellow-400 uppercase tracking-widest">${s.title}</h3>
-                                    <p class="text-5xl font-bold text-white mt-2 truncate">${s.name}</p>
-                                    <p class="text-2xl text-gray-300 italic mt-2">${s.desc}</p>
-                                </div>
-                            </div>
-                        `;
-                    });
-                }
+                renderAwardsSlide(data);
 
                 const isClosed = currentBarStatus === 'closed';
                 let shameText = isClosed
@@ -573,6 +561,144 @@
                     ticker.style.animationDuration = `${Math.max(25, itemCount * 7)}s`;
                 }
             }).catch(() => {});
+        }
+
+        function renderAwardsSlide(data) {
+            const titleEl = document.getElementById('awards-main-title');
+            const subEl = document.getElementById('awards-subtitle');
+            const mvpEl = document.getElementById('awards-mvp');
+            const gridEl = document.getElementById('awards-grid');
+            const recordsEl = document.getElementById('awards-records');
+            if (!gridEl) return;
+
+            const accentStyles = {
+                gold:    { bar: 'bg-yellow-400',  title: 'text-yellow-300',  iconBg: 'bg-yellow-500/20 border-yellow-400/60',  pill: 'bg-yellow-950/70 text-yellow-200 border-yellow-700/70' },
+                amber:   { bar: 'bg-amber-400',   title: 'text-amber-300',   iconBg: 'bg-amber-500/20 border-amber-400/60',    pill: 'bg-amber-950/70 text-amber-200 border-amber-700/70' },
+                orange:  { bar: 'bg-orange-500',  title: 'text-orange-300',  iconBg: 'bg-orange-500/20 border-orange-400/60',  pill: 'bg-orange-950/70 text-orange-200 border-orange-700/70' },
+                emerald: { bar: 'bg-emerald-400', title: 'text-emerald-300', iconBg: 'bg-emerald-500/20 border-emerald-400/60',pill: 'bg-emerald-950/70 text-emerald-200 border-emerald-700/70' },
+                cyan:    { bar: 'bg-cyan-400',    title: 'text-cyan-300',    iconBg: 'bg-cyan-500/20 border-cyan-400/60',      pill: 'bg-cyan-950/70 text-cyan-200 border-cyan-700/70' },
+                purple:  { bar: 'bg-purple-400',  title: 'text-purple-300',  iconBg: 'bg-purple-500/20 border-purple-400/60',  pill: 'bg-purple-950/70 text-purple-200 border-purple-700/70' },
+                rose:    { bar: 'bg-rose-400',    title: 'text-rose-300',    iconBg: 'bg-rose-500/20 border-rose-400/60',      pill: 'bg-rose-950/70 text-rose-200 border-rose-700/70' },
+                indigo:  { bar: 'bg-indigo-400',  title: 'text-indigo-300',  iconBg: 'bg-indigo-500/20 border-indigo-400/60',  pill: 'bg-indigo-950/70 text-indigo-200 border-indigo-700/70' },
+                red:     { bar: 'bg-red-500',     title: 'text-red-300',     iconBg: 'bg-red-500/20 border-red-400/60',        pill: 'bg-red-950/70 text-red-200 border-red-700/70' },
+            };
+
+            const superlatives = data.superlatives || [];
+            const records = data.records || [];
+            const mvp = data.tonight_mvp || null;
+
+            // Quiet night / closed bar -> showcase All-Time Hall of Fame Records in full glory
+            if (superlatives.length === 0) {
+                titleEl.innerHTML = '🏛️ Bar Hall of Fame 🏛️';
+                subEl.innerText = currentBarStatus === 'closed'
+                    ? 'All-Time Basement Records • Tonight\'s awards return when the bar opens'
+                    : 'All-Time Basement Records • First pour unlocks Tonight\'s Awards!';
+                subEl.classList.remove('hidden');
+                mvpEl.classList.add('hidden');
+                mvpEl.innerHTML = '';
+                recordsEl.classList.add('hidden');
+                recordsEl.innerHTML = '';
+
+                if (records.length === 0) {
+                    gridEl.className = 'flex-1 grid grid-cols-1 min-h-0';
+                    gridEl.innerHTML = '<div class="flex flex-col items-center justify-center text-center bg-gray-800/70 rounded-3xl border-4 border-gray-700 themed-panel p-12"><div class="text-8xl mb-6">🏆</div><div class="text-5xl font-black text-gray-300">Start Pouring to Unlock Awards!</div></div>';
+                    return;
+                }
+
+                gridEl.className = 'flex-1 grid grid-cols-1 gap-6 auto-rows-fr min-h-0';
+                gridEl.innerHTML = records.map(rec => {
+                    const st = accentStyles[rec.accent] || accentStyles.gold;
+                    return `
+                        <div class="bg-gray-800/90 border-4 border-gray-700 rounded-3xl shadow-2xl flex items-stretch overflow-hidden themed-panel">
+                            <div class="w-4 ${st.bar} shrink-0"></div>
+                            <div class="flex-1 px-8 py-6 flex items-center gap-7 min-w-0">
+                                <div class="w-28 h-28 rounded-3xl border-2 ${st.iconBg} flex items-center justify-center text-6xl shrink-0 shadow-inner">${rec.emoji}</div>
+                                <div class="flex-1 min-w-0">
+                                    <div class="text-2xl font-black ${st.title} uppercase tracking-widest">${escapeDashHtml(rec.title)}</div>
+                                    <div class="text-5xl font-black text-white mt-2 truncate">${escapeDashHtml(rec.name)}</div>
+                                    <div class="inline-block mt-3 px-4 py-1.5 rounded-xl border text-2xl font-bold ${st.pill}">${escapeDashHtml(rec.desc)}</div>
+                                </div>
+                            </div>
+                        </div>
+                    `;
+                }).join('');
+                return;
+            }
+
+            // Active night -> Tonight's MVP + Color-Coded Superlatives Grid + All-Time Records Strip
+            titleEl.innerHTML = "🏆 Tonight's Awards 🏆";
+            subEl.classList.add('hidden');
+
+            if (mvp) {
+                mvpEl.classList.remove('hidden');
+                mvpEl.innerHTML = `
+                    <div class="bg-gray-800/95 border-4 border-yellow-400 rounded-3xl shadow-[0_0_40px_rgba(250,204,21,0.28)] flex items-stretch overflow-hidden themed-panel">
+                        <div class="w-4 bg-yellow-400 shrink-0"></div>
+                        <div class="flex-1 px-8 py-5 flex items-center justify-between gap-6 min-w-0">
+                            <div class="flex items-center gap-6 min-w-0">
+                                <div class="w-24 h-24 rounded-3xl bg-yellow-500/20 border-2 border-yellow-400/70 flex items-center justify-center text-6xl shrink-0 shadow-inner">👑</div>
+                                <div class="min-w-0">
+                                    <div class="text-2xl font-black text-yellow-300 uppercase tracking-widest">Tonight's MVP</div>
+                                    <div class="text-6xl font-black text-white leading-tight truncate">${escapeDashHtml(mvp.name)}</div>
+                                </div>
+                            </div>
+                            <div class="bg-yellow-950/70 border-2 border-yellow-500/80 rounded-2xl px-6 py-3 text-right shrink-0">
+                                <div class="text-3xl font-black text-yellow-300 whitespace-nowrap">${escapeDashHtml(mvp.desc)}</div>
+                            </div>
+                        </div>
+                    </div>
+                `;
+            } else {
+                mvpEl.classList.add('hidden');
+                mvpEl.innerHTML = '';
+            }
+
+            const count = superlatives.length;
+            gridEl.className = count === 1
+                ? 'flex-1 grid grid-cols-1 gap-6 auto-rows-fr min-h-0'
+                : 'flex-1 grid grid-cols-2 gap-6 auto-rows-fr min-h-0';
+
+            gridEl.innerHTML = superlatives.map((s, idx) => {
+                const st = accentStyles[s.accent] || accentStyles.gold;
+                const spanFull = (count > 1 && count % 2 === 1 && idx === count - 1) ? 'col-span-2' : '';
+                return `
+                    <div class="${spanFull} bg-gray-800/90 border-4 border-gray-700 rounded-3xl shadow-xl flex items-stretch overflow-hidden themed-panel">
+                        <div class="w-3.5 ${st.bar} shrink-0"></div>
+                        <div class="flex-1 px-6 py-5 flex items-center gap-5 min-w-0">
+                            <div class="w-24 h-24 rounded-2xl border-2 ${st.iconBg} flex items-center justify-center text-6xl shrink-0 shadow-inner">${s.emoji}</div>
+                            <div class="flex-1 min-w-0">
+                                <div class="text-2xl font-black ${st.title} uppercase tracking-wider truncate">${escapeDashHtml(s.title)}</div>
+                                <div class="text-4xl font-black text-white mt-1.5 truncate">${escapeDashHtml(s.name)}</div>
+                                <div class="inline-block mt-2.5 px-3.5 py-1 rounded-xl border text-xl font-bold ${st.pill} max-w-full truncate">${escapeDashHtml(s.desc)}</div>
+                            </div>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+
+            if (records.length > 0) {
+                recordsEl.classList.remove('hidden');
+                const shownRecs = records.slice(0, 2);
+                recordsEl.innerHTML = `
+                    <div class="bg-gray-900/80 border-2 border-gray-700/90 rounded-2xl px-6 py-4 themed-panel">
+                        <div class="text-xl font-black text-gray-300 uppercase tracking-widest mb-2.5">🏛️ All-Time Basement Records</div>
+                        <div class="grid grid-cols-2 gap-4">
+                            ${shownRecs.map(r => `
+                                <div class="flex items-center gap-3.5 bg-gray-950/60 border border-gray-700/70 rounded-xl px-4 py-2.5 min-w-0">
+                                    <span class="text-3xl shrink-0">${r.emoji}</span>
+                                    <div class="min-w-0 flex-1">
+                                        <div class="text-lg font-black text-amber-300 uppercase tracking-wider truncate">${escapeDashHtml(r.title)}</div>
+                                        <div class="text-xl font-bold text-white truncate">${escapeDashHtml(r.name)} <span class="text-gray-300 font-semibold">— ${escapeDashHtml(r.desc)}</span></div>
+                                    </div>
+                                </div>
+                            `).join('')}
+                        </div>
+                    </div>
+                `;
+            } else {
+                recordsEl.classList.add('hidden');
+                recordsEl.innerHTML = '';
+            }
         }
 
         function loadKegData() {

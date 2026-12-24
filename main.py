@@ -1889,12 +1889,178 @@ def delete_guest(device_id: str, user: str = Depends(verify_bartender)):
     return {"message": "Guest deleted"}
 
 
-# --- Stats & Leaderboards ---
+# --- Stats, Awards & All-Time Records ---
+def _estimate_standard_drinks(abv_val: Optional[float], container: Optional[str], category: Optional[str]) -> float:
+    cont = (container or "").strip()
+    cat = (category or "").strip()
+    if abv_val is None or abv_val <= 0:
+        # Reasonable fallback when ABV isn't filled in on a menu item
+        if cat in ("Shot", "Liquor", "Cocktail", "Wine", "Beer", "Seltzer", "Cider"):
+            return 1.0
+        return 0.0
+
+    if cont == "Draft":
+        oz = 16.0
+    elif cont in ("Can", "Bottle") and cat in ("Beer", "Seltzer", "Cider", ""):
+        oz = 12.0
+    elif cat == "Wine":
+        oz = 5.0
+    elif cont == "Liquor" or cat in ("Shot", "Liquor"):
+        oz = 1.5
+    elif cat == "Cocktail":
+        oz = 1.5 if abv_val >= 25.0 else 8.0
+    else:
+        oz = 1.5 if abv_val >= 25.0 else (5.0 if abv_val >= 15.0 else 12.0)
+
+    return (oz * (abv_val / 100.0)) / 0.6
+
+
+def _format_eastern_time(ts_utc_str: Optional[str]) -> str:
+    if not ts_utc_str:
+        return ""
+    try:
+        dt = datetime.strptime(ts_utc_str[:19], "%Y-%m-%d %H:%M:%S").replace(tzinfo=UTC_TZ).astimezone(BAR_TZ)
+        return dt.strftime("%I:%M %p").lstrip("0")
+    except Exception:
+        return ""
+
+
+def _format_duration_human(seconds: float) -> str:
+    mins = max(1, int(round(seconds / 60)))
+    hrs, rem = divmod(mins, 60)
+    if hrs > 0:
+        return f"{hrs}h {rem:02d}m"
+    return f"{mins} min"
+
+
+def _format_winners(names: list) -> str:
+    if len(names) == 1:
+        return names[0]
+    if len(names) == 2:
+        return f"{names[0]} & {names[1]}"
+    return f"{names[0]} + {len(names) - 1} others"
+
+
+def _compute_all_time_records(cursor, reset_hour: int) -> list:
+    cursor.execute(
+        """
+        SELECT guests.name,
+               COALESCE(orders.custom_item, orders.item_name_snapshot, menu.item_name, 'Removed Drink'),
+               orders.timestamp,
+               orders.custom_item,
+               menu.container,
+               orders.keg_history_id
+        FROM orders
+        JOIN guests ON orders.guest_id = guests.id
+        LEFT JOIN menu ON orders.menu_id = menu.id
+        WHERE orders.status != 'rejected'
+        """
+    )
+    rows = cursor.fetchall()
+    if not rows:
+        return []
+
+    night_totals = {}
+    guest_night_totals = {}
+    guest_unique = {}
+    guest_drafts = {}
+    guest_customs = {}
+
+    for name, drink_name, ts_str, custom_item, container, keg_hist_id in rows:
+        if drink_name:
+            guest_unique.setdefault(name, set()).add(drink_name.strip().lower())
+        if container == "Draft" or keg_hist_id is not None:
+            guest_drafts[name] = guest_drafts.get(name, 0) + 1
+        if custom_item:
+            guest_customs[name] = guest_customs.get(name, 0) + 1
+
+        if ts_str:
+            try:
+                dt_local = (
+                    datetime.strptime(ts_str[:19], "%Y-%m-%d %H:%M:%S")
+                    .replace(tzinfo=UTC_TZ)
+                    .astimezone(BAR_TZ)
+                )
+                bar_day = (dt_local - timedelta(hours=reset_hour)).date()
+                night_totals[bar_day] = night_totals.get(bar_day, 0) + 1
+                key = (name, bar_day)
+                guest_night_totals[key] = guest_night_totals.get(key, 0) + 1
+            except Exception:
+                pass
+
+    records = []
+    if guest_night_totals:
+        (rec_guest, rec_day), rec_cnt = max(guest_night_totals.items(), key=lambda x: (x[1], x[0][1]))
+        day_label = rec_day.strftime("%b %d, %Y").replace(" 0", " ")
+        records.append(
+            {
+                "emoji": "🔥",
+                "title": "Single-Night Record",
+                "name": rec_guest,
+                "desc": f"{rec_cnt} {'drink' if rec_cnt == 1 else 'drinks'} on {day_label}",
+                "accent": "orange",
+            }
+        )
+
+    if night_totals:
+        big_day, big_cnt = max(night_totals.items(), key=lambda x: (x[1], x[0]))
+        day_label = big_day.strftime("%b %d, %Y").replace(" 0", " ")
+        records.append(
+            {
+                "emoji": "🎉",
+                "title": "Biggest Party Night",
+                "name": day_label,
+                "desc": f"{big_cnt} total pours served",
+                "accent": "amber",
+            }
+        )
+
+    if guest_unique:
+        exp_name, exp_set = max(guest_unique.items(), key=lambda x: len(x[1]))
+        if len(exp_set) >= 2:
+            records.append(
+                {
+                    "emoji": "🧭",
+                    "title": "All-Time Explorer",
+                    "name": exp_name,
+                    "desc": f"{len(exp_set)} unique drinks tried",
+                    "accent": "emerald",
+                }
+            )
+
+    if guest_drafts:
+        d_name, d_cnt = max(guest_drafts.items(), key=lambda x: x[1])
+        records.append(
+            {
+                "emoji": "🍺",
+                "title": "Draft Hall of Fame",
+                "name": d_name,
+                "desc": f"{d_cnt} all-time draft pours",
+                "accent": "cyan",
+            }
+        )
+    elif guest_customs:
+        c_name, c_cnt = max(guest_customs.items(), key=lambda x: x[1])
+        records.append(
+            {
+                "emoji": "🃏",
+                "title": "Off-Menu Legend",
+                "name": c_name,
+                "desc": f"{c_cnt} custom requests ever",
+                "accent": "purple",
+            }
+        )
+
+    return records
+
+
 @app.get("/api/stats")
 def get_stats():
     conn = get_db()
     cursor = conn.cursor()
-    session_start_utc = _get_session_info(cursor)["effective_start_utc"]
+    session_info = _get_session_info(cursor)
+    session_start_utc = session_info["effective_start_utc"]
+    reset_hour = session_info["daily_reset_hour"]
 
     cursor.execute(
         """
@@ -1944,13 +2110,30 @@ def get_stats():
 
     cursor.execute(
         """
-        SELECT guests.name, COALESCE(orders.custom_abv, orders.abv_snapshot, menu.abv),
+        SELECT guests.name, COUNT(orders.id) as cnt
+        FROM orders JOIN guests ON orders.guest_id = guests.id
+        WHERE orders.status = 'rejected' AND orders.timestamp >= ?
+        GROUP BY guests.id ORDER BY cnt DESC
+        """,
+        (session_start_utc,),
+    )
+    reject_counts = {r[0]: r[1] for r in cursor.fetchall()}
+
+    cursor.execute(
+        """
+        SELECT guests.name,
+               COALESCE(orders.custom_item, orders.item_name_snapshot, menu.item_name, 'Removed Drink'),
+               COALESCE(orders.custom_abv, orders.abv_snapshot, menu.abv),
                COALESCE(orders.custom_calories, orders.calories_snapshot, menu.calories),
-               orders.timestamp, orders.custom_item
+               orders.timestamp,
+               orders.custom_item,
+               orders.order_note,
+               menu.container,
+               menu.category
         FROM orders JOIN guests ON orders.guest_id = guests.id
         LEFT JOIN menu ON orders.menu_id = menu.id
         WHERE orders.status != 'rejected' AND orders.timestamp >= ?
-        ORDER BY orders.timestamp ASC
+        ORDER BY orders.timestamp ASC, orders.id ASC
         """,
         (session_start_utc,),
     )
@@ -1960,96 +2143,335 @@ def get_stats():
     total_drinks = len(tonight_orders)
     guest_stats = {}
 
-    for name, abv_str, cal_str, ts, custom in tonight_orders:
+    for name, drink_name, abv_str, cal_str, ts, custom, order_note, container, category in tonight_orders:
         if name not in guest_stats:
             guest_stats[name] = {
                 "drinks": 0,
                 "cals": 0,
-                "abv_total": 0.0,
+                "std_drinks": 0.0,
                 "first_ts": ts,
                 "last_ts": ts,
+                "timestamps": [],
                 "customs": 0,
+                "notes": 0,
+                "drafts": 0,
+                "shots": 0,
+                "drink_counts": {},
             }
 
-        guest_stats[name]["drinks"] += 1
-        guest_stats[name]["last_ts"] = ts
+        gs = guest_stats[name]
+        gs["drinks"] += 1
+        gs["last_ts"] = ts
+        gs["timestamps"].append(ts)
+        if drink_name:
+            clean_drink = drink_name.strip()
+            gs["drink_counts"][clean_drink] = gs["drink_counts"].get(clean_drink, 0) + 1
         if custom:
-            guest_stats[name]["customs"] += 1
+            gs["customs"] += 1
+        if order_note and order_note.strip():
+            gs["notes"] += 1
+        if container == "Draft":
+            gs["drafts"] += 1
+        if category in ("Shot", "Liquor") or container == "Liquor":
+            gs["shots"] += 1
 
         if cal_str:
             cal_match = re.search(r"\d+", str(cal_str))
             if cal_match:
                 c = int(cal_match.group())
                 total_cals += c
-                guest_stats[name]["cals"] += c
+                gs["cals"] += c
+
+        abv_val = None
         if abv_str:
             abv_match = re.search(r"[\d\.]+", str(abv_str))
             if abv_match:
-                guest_stats[name]["abv_total"] += float(abv_match.group())
+                abv_val = float(abv_match.group())
+        gs["std_drinks"] += _estimate_standard_drinks(abv_val, container, category)
 
+    tonight_mvp = None
     superlatives = []
+
     if guest_stats:
-        early_bird = list(guest_stats.keys())[0]
-        superlatives.append(
-            {"emoji": "🌅", "title": "The Early Bird", "name": early_bird, "desc": "First drink of the night"}
+        # 1. Tonight's MVP Hero Card (most drinks, tie-broken by standard drinks)
+        mvp_name, mvp_data = max(
+            guest_stats.items(),
+            key=lambda x: (x[1]["drinks"], x[1]["std_drinks"]),
+        )
+        mvp_parts = [f"{mvp_data['drinks']} {'drink' if mvp_data['drinks'] == 1 else 'drinks'}"]
+        if mvp_data["std_drinks"] > 0:
+            mvp_parts.append(f"~{mvp_data['std_drinks']:.1f} std drinks")
+        if mvp_data["cals"] > 0:
+            mvp_parts.append(f"{mvp_data['cals']:,} cal")
+        tonight_mvp = {
+            "name": mvp_name,
+            "drinks": mvp_data["drinks"],
+            "std_drinks": round(mvp_data["std_drinks"], 1),
+            "cals": mvp_data["cals"],
+            "desc": " • ".join(mvp_parts),
+        }
+
+        # Pre-compute timing metrics per guest (duration + fastest back-to-back gap)
+        for g, gs in guest_stats.items():
+            parsed = []
+            for t_str in gs["timestamps"]:
+                try:
+                    parsed.append(datetime.strptime(t_str[:19], "%Y-%m-%d %H:%M:%S"))
+                except Exception:
+                    pass
+            gs["duration_sec"] = (parsed[-1] - parsed[0]).total_seconds() if len(parsed) >= 2 else 0
+            min_gap = None
+            for i in range(1, len(parsed)):
+                gap = (parsed[i] - parsed[i - 1]).total_seconds()
+                if gap >= 60 and (min_gap is None or gap < min_gap):
+                    min_gap = gap
+            gs["fastest_gap_sec"] = min_gap
+
+        # Build prioritized pool of personality awards
+        candidates = []
+
+        def add_max_award(emoji, title, accent, value_fn, min_val, desc_fn):
+            scored = [(g, value_fn(d)) for g, d in guest_stats.items()]
+            scored = [(g, v) for g, v in scored if v is not None and v >= min_val]
+            if not scored:
+                return
+            best_val = max(v for _, v in scored)
+            winners = [g for g, v in scored if abs(v - best_val) < 1e-9] if isinstance(best_val, float) else [g for g, v in scored if v == best_val]
+            candidates.append(
+                {
+                    "emoji": emoji,
+                    "title": title,
+                    "name": _format_winners(winners),
+                    "winners": set(winners),
+                    "desc": desc_fn(winners, best_val),
+                    "accent": accent,
+                }
+            )
+
+        # Fastest back-to-back drinks (1 min to 45 min gap)
+        speed_scored = [
+            (g, d["fastest_gap_sec"])
+            for g, d in guest_stats.items()
+            if d["fastest_gap_sec"] is not None and d["fastest_gap_sec"] <= 2700
+        ]
+        if speed_scored:
+            best_gap = min(v for _, v in speed_scored)
+            winners = [g for g, v in speed_scored if v == best_gap]
+            candidates.append(
+                {
+                    "emoji": "⚡",
+                    "title": "The Speedrunner",
+                    "name": _format_winners(winners),
+                    "winners": set(winners),
+                    "desc": f"2 drinks in {_format_duration_human(best_gap)}",
+                    "accent": "cyan",
+                }
+            )
+
+        # Most unique drinks tried tonight
+        add_max_award(
+            "🧭",
+            "The Explorer",
+            "emerald",
+            lambda d: len(d["drink_counts"]),
+            2,
+            lambda w, v: f"{v} different drinks tonight",
         )
 
-        heavyweight = max(guest_stats.items(), key=lambda x: x[1]["abv_total"])
-        if heavyweight[1]["abv_total"] > 0:
-            superlatives.append(
+        # Most pours of the exact same drink
+        habit_scored = []
+        for g, d in guest_stats.items():
+            if d["drink_counts"]:
+                fav_drink, fav_cnt = max(d["drink_counts"].items(), key=lambda x: x[1])
+                if fav_cnt >= 2:
+                    habit_scored.append((g, fav_cnt, fav_drink))
+        if habit_scored:
+            best_cnt = max(x[1] for x in habit_scored)
+            top_habits = [x for x in habit_scored if x[1] == best_cnt]
+            winners = [x[0] for x in top_habits]
+            drink_label = top_habits[0][2] if len(top_habits) == 1 else "their go-to"
+            candidates.append(
                 {
-                    "emoji": "🥊",
-                    "title": "The Heavyweight",
-                    "name": heavyweight[0],
-                    "desc": f"Highest ABV total ({heavyweight[1]['abv_total']:.1f}%)",
+                    "emoji": "🔁",
+                    "title": "Creature of Habit",
+                    "name": _format_winners(winners),
+                    "winners": set(winners),
+                    "desc": f"{best_cnt}× {drink_label}",
+                    "accent": "indigo",
                 }
             )
 
-        wildcard = max(guest_stats.items(), key=lambda x: x[1]["customs"])
-        if wildcard[1]["customs"] > 0:
-            superlatives.append(
+        # True Heavyweight (Standard Drinks)
+        add_max_award(
+            "🥊",
+            "The Heavyweight",
+            "orange",
+            lambda d: round(d["std_drinks"], 1),
+            0.5,
+            lambda w, v: f"~{v:.1f} standard drinks",
+        )
+
+        # Marathoner (Longest drinking duration > 15 min)
+        add_max_award(
+            "🏃",
+            "The Marathoner",
+            "emerald",
+            lambda d: d["duration_sec"] if d["drinks"] >= 2 else 0,
+            901,
+            lambda w, v: f"{_format_duration_human(v)} on the tab",
+        )
+
+        # Shot Caller
+        add_max_award(
+            "🥃",
+            "Shot Caller",
+            "rose",
+            lambda d: d["shots"],
+            1,
+            lambda w, v: f"{v} {'shot / neat pour' if v == 1 else 'shots & pours'}",
+        )
+
+        # Tap Hugger (Draft pours)
+        add_max_award(
+            "🍺",
+            "Tap Hugger",
+            "amber",
+            lambda d: d["drafts"],
+            2,
+            lambda w, v: f"{v} draft pours tonight",
+        )
+
+        # High Maintenance (Custom order notes)
+        add_max_award(
+            "💬",
+            "High Maintenance",
+            "purple",
+            lambda d: d["notes"],
+            1,
+            lambda w, v: f"{v} special {'instruction' if v == 1 else 'instructions'}",
+        )
+
+        # The Wildcard (Off-menu requests)
+        add_max_award(
+            "🃏",
+            "The Wildcard",
+            "purple",
+            lambda d: d["customs"],
+            1,
+            lambda w, v: f"{v} off-menu {'request' if v == 1 else 'requests'}",
+        )
+
+        # Bartender's Headache (Rejected orders)
+        if reject_counts:
+            max_rej = max(reject_counts.values())
+            rej_winners = [g for g, c in reject_counts.items() if c == max_rej]
+            candidates.append(
                 {
-                    "emoji": "🃏",
-                    "title": "The Wildcard",
-                    "name": wildcard[0],
-                    "desc": f"Most 'Off-Menu' requests ({wildcard[1]['customs']})",
+                    "emoji": "🚫",
+                    "title": "Bartender's Headache",
+                    "name": _format_winners(rej_winners),
+                    "winners": set(rej_winners),
+                    "desc": f"{max_rej} rejected {'order' if max_rej == 1 else 'orders'}",
+                    "accent": "red",
                 }
             )
 
-        cal_crusher = max(guest_stats.items(), key=lambda x: x[1]["cals"])
-        if cal_crusher[1]["cals"] > 0:
-            superlatives.append(
-                {
-                    "emoji": "🍔",
-                    "title": "Calorie Crusher",
-                    "name": cal_crusher[0],
-                    "desc": f"Most liquid calories ({cal_crusher[1]['cals']} cal)",
-                }
-            )
+        # Calorie Crusher
+        add_max_award(
+            "🍔",
+            "Calorie Crusher",
+            "rose",
+            lambda d: d["cals"],
+            1,
+            lambda w, v: f"{v:,} liquid calories",
+        )
 
-        marathoner = None
-        max_duration = -1
-        for g, data in guest_stats.items():
-            try:
-                t1 = datetime.strptime(data["first_ts"], "%Y-%m-%d %H:%M:%S")
-                t2 = datetime.strptime(data["last_ts"], "%Y-%m-%d %H:%M:%S")
-                dur = (t2 - t1).total_seconds()
-                if dur > max_duration and data["drinks"] > 1:
-                    max_duration = dur
-                    marathoner = g
-            except Exception:
-                pass
+        # Early Bird (actual first order of the session + Eastern timestamp)
+        early_bird = list(guest_stats.keys())[0]
+        eb_time = _format_eastern_time(guest_stats[early_bird]["first_ts"])
+        candidates.append(
+            {
+                "emoji": "🌅",
+                "title": "The Early Bird",
+                "name": early_bird,
+                "winners": {early_bird},
+                "desc": f"First pour at {eb_time}" if eb_time else "First pour of the night",
+                "accent": "gold",
+            }
+        )
 
-        if marathoner and max_duration > 900:
-            superlatives.append(
-                {"emoji": "🏃", "title": "The Marathoner", "name": marathoner, "desc": "Longest drinking duration"}
-            )
-
-        night_owl = list(guest_stats.keys())[-1]
+        # Night Owl (FIXED: guest with actual most recent order last_ts!)
+        night_owl, no_data = max(guest_stats.items(), key=lambda x: x[1]["last_ts"])
         if len(guest_stats) > 1 and night_owl != early_bird:
-            superlatives.append(
-                {"emoji": "🦉", "title": "The Night Owl", "name": night_owl, "desc": "Most recent order"}
+            no_time = _format_eastern_time(no_data["last_ts"])
+            candidates.append(
+                {
+                    "emoji": "🦉",
+                    "title": "The Night Owl",
+                    "name": night_owl,
+                    "winners": {night_owl},
+                    "desc": f"Latest pour at {no_time}" if no_time else "Most recent order",
+                    "accent": "indigo",
+                }
             )
+
+        # Spread-the-wealth selection (up to 6 cards in the grid)
+        # Pass 1: prefer awards showcasing guests not yet highlighted (and not already the MVP when multiple guests exist)
+        chosen = []
+        used_titles = set()
+        win_counts = {}
+        multi_guest = len(guest_stats) > 1
+
+        if multi_guest:
+            for cand in candidates:
+                if len(chosen) >= 6:
+                    break
+                # Pick awards featuring at least one guest who hasn't won yet and isn't the MVP
+                fresh_non_mvp = [w for w in cand["winners"] if w != mvp_name and win_counts.get(w, 0) == 0]
+                if fresh_non_mvp:
+                    chosen.append(cand)
+                    used_titles.add(cand["title"])
+                    for w in cand["winners"]:
+                        win_counts[w] = win_counts.get(w, 0) + 1
+
+        # Pass 2: allow MVP or guests with 0 grid wins to fill remaining slots
+        for cand in candidates:
+            if len(chosen) >= 6:
+                break
+            if cand["title"] in used_titles:
+                continue
+            has_zero = any(win_counts.get(w, 0) == 0 for w in cand["winners"])
+            if has_zero:
+                chosen.append(cand)
+                used_titles.add(cand["title"])
+                for w in cand["winners"]:
+                    win_counts[w] = win_counts.get(w, 0) + 1
+
+        # Pass 3: fill up to 6 cards capping any single guest at 2 grid cards when multiple guests exist
+        for cand in candidates:
+            if len(chosen) >= 6:
+                break
+            if cand["title"] in used_titles:
+                continue
+            if multi_guest and all(win_counts.get(w, 0) >= 2 for w in cand["winners"]):
+                continue
+            chosen.append(cand)
+            used_titles.add(cand["title"])
+            for w in cand["winners"]:
+                win_counts[w] = win_counts.get(w, 0) + 1
+
+        superlatives = [
+            {
+                "emoji": c["emoji"],
+                "title": c["title"],
+                "name": c["name"],
+                "desc": c["desc"],
+                "accent": c["accent"],
+            }
+            for c in chosen
+        ]
+
+    records = _compute_all_time_records(cursor, reset_hour)
 
     conn.close()
     return {
@@ -2057,6 +2479,9 @@ def get_stats():
         "all_time": all_time,
         "popular": popular,
         "liquid_diet": {"total_cals": total_cals, "total_drinks": total_drinks},
+        "tonight_mvp": tonight_mvp,
         "superlatives": superlatives,
+        "records": records,
         "wall_of_shame": {"cut_offs": cut_offs, "rejects": rejects},
     }
+
