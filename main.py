@@ -1,4 +1,5 @@
 import asyncio
+import base64
 from datetime import datetime, timedelta
 import json
 import os
@@ -19,6 +20,8 @@ from pydantic import BaseModel
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_FILE = os.path.join(BASE_DIR, "bar_pos.db")
+BAR_TZ = ZoneInfo("America/New_York")
+UTC_TZ = ZoneInfo("UTC")
 
 load_dotenv(os.path.join(BASE_DIR, ".env"))
 
@@ -29,6 +32,60 @@ active_event = {"id": None, "type": None, "expires": 0}
 tunnel_process = None
 active_game_status = "Checking schedule..."
 active_team = "none"
+
+
+def _utc_to_eastern_dt(ts_utc_str: Optional[str]) -> Optional[datetime]:
+    if not ts_utc_str:
+        return None
+    try:
+        return datetime.strptime(ts_utc_str[:19], "%Y-%m-%d %H:%M:%S").replace(tzinfo=UTC_TZ).astimezone(BAR_TZ)
+    except Exception:
+        return None
+
+
+def _utc_to_eastern_str(ts_utc_str: Optional[str], fmt: str = "%m/%d %H:%M") -> str:
+    dt = _utc_to_eastern_dt(ts_utc_str)
+    return dt.strftime(fmt) if dt else ""
+
+
+def _utc_to_eastern_date_label(ts_utc_str: Optional[str]) -> Optional[str]:
+    dt = _utc_to_eastern_dt(ts_utc_str)
+    if not dt:
+        return None
+    return dt.strftime("%b %d, %Y").replace(" 0", " ")
+
+
+def _eastern_date_bounds_utc(date_str: Optional[str]):
+    """Convert YYYY-MM-DD in America/New_York to (start_utc_str, end_utc_str) inclusive/exclusive."""
+    if not date_str:
+        return None, None
+    clean = date_str.strip()[:10]
+    if not re.match(r"^\d{4}-\d{2}-\d{2}$", clean):
+        return None, None
+    try:
+        d = datetime.strptime(clean, "%Y-%m-%d")
+        start_local = datetime(d.year, d.month, d.day, 0, 0, 0, tzinfo=BAR_TZ)
+        end_local = start_local + timedelta(days=1)
+        return (
+            start_local.astimezone(UTC_TZ).strftime("%Y-%m-%d %H:%M:%S"),
+            end_local.astimezone(UTC_TZ).strftime("%Y-%m-%d %H:%M:%S"),
+        )
+    except Exception:
+        return None, None
+
+
+def _is_bartender_request(request: Request) -> bool:
+    auth_header = request.headers.get("authorization", "")
+    if not auth_header.lower().startswith("basic "):
+        return False
+    try:
+        decoded = base64.b64decode(auth_header.split(" ", 1)[1].strip()).decode("utf-8")
+        username, _, password = decoded.partition(":")
+        ok_u = secrets.compare_digest(username, os.getenv("BARTENDER_USER", "admin"))
+        ok_p = secrets.compare_digest(password, os.getenv("BARTENDER_PASS", "password"))
+        return ok_u and ok_p
+    except Exception:
+        return False
 
 
 # --- Centralized Database Helper with WAL & Timeout ---
@@ -198,53 +255,100 @@ init_db()
 
 
 # --- Background Game Schedule & Cloudflare Tunnel Manager ---
+def _start_tunnel():
+    global tunnel_process
+    if tunnel_process is not None and tunnel_process.poll() is None:
+        return True
+    try:
+        print("Activating Cloudflare Tunnel...")
+        tunnel_process = subprocess.Popen(
+            [
+                "/usr/local/bin/cloudflared",
+                "tunnel",
+                "run",
+                "--url",
+                "http://localhost:80",
+                "mafiabasementbar",
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        return True
+    except Exception as e:
+        print("Failed to start Cloudflare Tunnel:", e)
+        tunnel_process = None
+        return False
+
+
+def _stop_tunnel():
+    global tunnel_process
+    if tunnel_process is not None and tunnel_process.poll() is None:
+        try:
+            print("Deactivating Cloudflare Tunnel...")
+            tunnel_process.terminate()
+            tunnel_process.wait(timeout=5)
+        except Exception as e:
+            print("Error stopping Cloudflare Tunnel:", e)
+            try:
+                tunnel_process.kill()
+            except Exception:
+                pass
+        finally:
+            tunnel_process = None
+
+
+def _fetch_espn_schedule_sync(now_local: datetime):
+    bills_game = False
+    sabres_time = None
+
+    try:
+        req = urllib.request.Request(
+            "https://site.api.espn.com/apis/site/v2/sports/football/nfl/teams/BUF/schedule",
+            headers={"User-Agent": "Mozilla/5.0"},
+        )
+        with urllib.request.urlopen(req, timeout=5) as response:
+            data = json.loads(response.read().decode())
+            for event in data.get("events", []):
+                game_time = (
+                    datetime.strptime(event["date"], "%Y-%m-%dT%H:%MZ")
+                    .replace(tzinfo=UTC_TZ)
+                    .astimezone(BAR_TZ)
+                )
+                if game_time.date() == now_local.date():
+                    bills_game = True
+                    break
+    except Exception as e:
+        print("Bills API error:", e)
+
+    try:
+        req = urllib.request.Request(
+            "https://site.api.espn.com/apis/site/v2/sports/hockey/nhl/teams/BUF/schedule",
+            headers={"User-Agent": "Mozilla/5.0"},
+        )
+        with urllib.request.urlopen(req, timeout=5) as response:
+            data = json.loads(response.read().decode())
+            for event in data.get("events", []):
+                game_time = (
+                    datetime.strptime(event["date"], "%Y-%m-%dT%H:%MZ")
+                    .replace(tzinfo=UTC_TZ)
+                    .astimezone(BAR_TZ)
+                )
+                if game_time.date() == now_local.date():
+                    sabres_time = game_time
+                    break
+    except Exception as e:
+        print("Sabres API error:", e)
+
+    return bills_game, sabres_time
+
+
 async def manage_tunnel_schedule():
-    global tunnel_process, active_game_status, active_team
-    EST = ZoneInfo("America/New_York")
+    global active_game_status, active_team
 
     while True:
         try:
-            now = datetime.now(EST)
-            bills_game = False
-            sabres_time = None
-
-            try:
-                req = urllib.request.Request(
-                    "http://site.api.espn.com/apis/site/v2/sports/football/nfl/teams/BUF/schedule",
-                    headers={"User-Agent": "Mozilla/5.0"},
-                )
-                with urllib.request.urlopen(req, timeout=5) as response:
-                    data = json.loads(response.read().decode())
-                    for event in data.get("events", []):
-                        game_time = (
-                            datetime.strptime(event["date"], "%Y-%m-%dT%H:%MZ")
-                            .replace(tzinfo=ZoneInfo("UTC"))
-                            .astimezone(EST)
-                        )
-                        if game_time.date() == now.date():
-                            bills_game = True
-                            break
-            except Exception as e:
-                print("Bills API error:", e)
-
-            try:
-                req = urllib.request.Request(
-                    "http://site.api.espn.com/apis/site/v2/sports/hockey/nhl/teams/BUF/schedule",
-                    headers={"User-Agent": "Mozilla/5.0"},
-                )
-                with urllib.request.urlopen(req, timeout=5) as response:
-                    data = json.loads(response.read().decode())
-                    for event in data.get("events", []):
-                        game_time = (
-                            datetime.strptime(event["date"], "%Y-%m-%dT%H:%MZ")
-                            .replace(tzinfo=ZoneInfo("UTC"))
-                            .astimezone(EST)
-                        )
-                        if game_time.date() == now.date():
-                            sabres_time = game_time
-                            break
-            except Exception as e:
-                print("Sabres API error:", e)
+            now = datetime.now(BAR_TZ)
+            bills_game, sabres_time = await asyncio.to_thread(_fetch_espn_schedule_sync, now)
 
             should_run = False
             status_msg = "No games scheduled today."
@@ -277,26 +381,9 @@ async def manage_tunnel_schedule():
                 should_run = False
 
             if should_run:
-                if tunnel_process is None or tunnel_process.poll() is not None:
-                    print("Activating Cloudflare Tunnel...")
-                    tunnel_process = subprocess.Popen(
-                        [
-                            "/usr/local/bin/cloudflared",
-                            "tunnel",
-                            "run",
-                            "--url",
-                            "http://localhost:80",
-                            "mafiabasementbar",
-                        ],
-                        stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL,
-                    )
+                await asyncio.to_thread(_start_tunnel)
             else:
-                if tunnel_process is not None and tunnel_process.poll() is None:
-                    print("Deactivating Cloudflare Tunnel...")
-                    tunnel_process.terminate()
-                    tunnel_process.wait()
-                    tunnel_process = None
+                await asyncio.to_thread(_stop_tunnel)
 
         except Exception as e:
             print("Scheduler loop error:", e)
@@ -311,10 +398,7 @@ async def startup_event():
 
 @app.on_event("shutdown")
 def shutdown_event():
-    global tunnel_process
-    if tunnel_process is not None and tunnel_process.poll() is None:
-        tunnel_process.terminate()
-        tunnel_process.wait()
+    _stop_tunnel()
 
 
 # --- Authentication ---
@@ -486,7 +570,11 @@ def get_tunnel_status(user: str = Depends(verify_bartender)):
 
 
 @app.get("/api/settings/code")
-def get_code():
+def get_code(request: Request):
+    # Allow direct local LAN displays (/dashboard, /board) without auth,
+    # but block public internet Cloudflare Tunnel callers unless authenticated as bartender
+    if request.headers.get("cf-connecting-ip") and not _is_bartender_request(request):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Passcode is only visible on local bar displays")
     conn = get_db()
     code = get_setting(conn.cursor(), "daily_code", "")
     conn.close()
@@ -526,30 +614,16 @@ def get_status():
 
 @app.put("/api/settings/status")
 def update_status(req: StatusRequest, user: str = Depends(verify_bartender)):
-    global tunnel_process
     conn = get_db()
     c = conn.cursor()
     if req.bar_status:
         set_setting(c, "bar_status", req.bar_status)
     if req.tunnel_mode:
         set_setting(c, "tunnel_mode", req.tunnel_mode)
-        if req.tunnel_mode == "on" and (tunnel_process is None or tunnel_process.poll() is not None):
-            tunnel_process = subprocess.Popen(
-                [
-                    "/usr/local/bin/cloudflared",
-                    "tunnel",
-                    "run",
-                    "--url",
-                    "http://localhost:80",
-                    "mafiabasementbar",
-                ],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-        elif req.tunnel_mode == "off" and tunnel_process is not None and tunnel_process.poll() is None:
-            tunnel_process.terminate()
-            tunnel_process.wait()
-            tunnel_process = None
+        if req.tunnel_mode == "on":
+            _start_tunnel()
+        elif req.tunnel_mode == "off":
+            _stop_tunnel()
     conn.commit()
     conn.close()
     return {"status": "success"}
@@ -594,10 +668,6 @@ def set_theme_setting(req: ThemeModeRequest, user: str = Depends(verify_bartende
 
 
 # --- Bar Day & Session Reset Helpers (America/New_York) ---
-BAR_TZ = ZoneInfo("America/New_York")
-UTC_TZ = ZoneInfo("UTC")
-
-
 def _get_session_info(cursor, now_utc: Optional[datetime] = None):
     raw_hour = get_setting(cursor, "daily_reset_hour", "5")
     try:
@@ -765,8 +835,7 @@ def get_menu():
     cursor = conn.cursor()
     cursor.execute(
         "SELECT id, item_name, category, abv, calories, notes, container, "
-        "current_pours, max_pours, is_special, "
-        "strftime('%Y-%m-%d %H:%M:%S', tapped_at, 'localtime') FROM menu"
+        "current_pours, max_pours, is_special, tapped_at FROM menu"
     )
     drinks = [
         {
@@ -780,7 +849,7 @@ def get_menu():
             "current_pours": row[7],
             "max_pours": row[8],
             "is_special": bool(row[9]) if row[9] else False,
-            "tapped_at": _format_local_date(row[10]),
+            "tapped_at": _utc_to_eastern_date_label(row[10]),
         }
         for row in cursor.fetchall()
     ]
@@ -1537,13 +1606,28 @@ def get_active_inventory():
 # --- Order & Guest Routes ---
 @app.post("/order")
 def place_order(order: OrderRequest, request: Request):
+    clean_name = (order.guest_name or "").strip()
+    if not clean_name:
+        return {"status": "error", "message": "Please enter your name before ordering."}
+
+    clean_device = (order.device_id or "").strip()
+    if not clean_device:
+        return {"status": "error", "message": "Missing device identifier. Please refresh the page."}
+
+    clean_custom = order.custom_item.strip() if order.custom_item else None
+    clean_note = order.order_note.strip() if order.order_note else None
+    clean_custom_abv = order.custom_abv.strip() if order.custom_abv else None
+    clean_custom_cal = order.custom_calories.strip() if order.custom_calories else None
+
+    if order.menu_id is None and not clean_custom:
+        return {"status": "error", "message": "Please select a drink or enter a custom drink name."}
+
     conn = get_db()
     cursor = conn.cursor()
 
     ip = request.headers.get("cf-connecting-ip", request.client.host if request.client else "Local")
     country = request.headers.get("cf-ipcountry", "Local")
     ua = request.headers.get("user-agent", "Unknown Device")
-    clean_name = order.guest_name.strip()
 
     if get_setting(cursor, "bar_status", "open") == "closed":
         conn.close()
@@ -1575,28 +1659,17 @@ def place_order(order: OrderRequest, request: Request):
             return {"status": "error", "message": f"Sorry, {m_row[0]} just sold out!"}
         snap_name, _, snap_abv, snap_cal = m_row
 
-    cursor.execute("SELECT id, is_cut_off FROM guests WHERE device_id = ?", (order.device_id,))
+    # Match strictly by unique device_id so two guests with the same name never hijack each other's tabs
+    cursor.execute("SELECT id, is_cut_off FROM guests WHERE device_id = ?", (clean_device,))
     guest = cursor.fetchone()
 
     if not guest:
-        cursor.execute("SELECT id, is_cut_off FROM guests WHERE LOWER(name) = LOWER(?)", (clean_name,))
-        existing_guest = cursor.fetchone()
-        if existing_guest:
-            guest_id = existing_guest[0]
-            cursor.execute(
-                "UPDATE guests SET device_id = ?, ip_address = ?, location = ?, user_agent = ? WHERE id = ?",
-                (order.device_id, ip, country, ua, guest_id),
-            )
-            if existing_guest[1]:
-                conn.close()
-                return {"status": "error", "message": "The bartender has cut you off for the evening. 🚰"}
-        else:
-            cursor.execute(
-                "INSERT INTO guests (name, device_id, is_cut_off, ip_address, location, user_agent) "
-                "VALUES (?, ?, 0, ?, ?, ?)",
-                (clean_name, order.device_id, ip, country, ua),
-            )
-            guest_id = cursor.lastrowid
+        cursor.execute(
+            "INSERT INTO guests (name, device_id, is_cut_off, ip_address, location, user_agent) "
+            "VALUES (?, ?, 0, ?, ?, ?)",
+            (clean_name, clean_device, ip, country, ua),
+        )
+        guest_id = cursor.lastrowid
     else:
         guest_id = guest[0]
         cursor.execute(
@@ -1619,10 +1692,10 @@ def place_order(order: OrderRequest, request: Request):
         (
             guest_id,
             order.menu_id,
-            order.custom_item,
-            order.order_note,
-            order.custom_abv,
-            order.custom_calories,
+            clean_custom,
+            clean_note,
+            clean_custom_abv,
+            clean_custom_cal,
             snap_name,
             snap_abv,
             snap_cal,
@@ -1641,7 +1714,7 @@ def get_active_orders():
         """
         SELECT orders.id, guests.name,
                COALESCE(orders.custom_item, orders.item_name_snapshot, menu.item_name, 'Removed Drink'),
-               strftime('%m/%d %H:%M', orders.timestamp, 'localtime'), orders.timestamp, orders.order_note
+               orders.timestamp, orders.order_note
         FROM orders
         LEFT JOIN guests ON orders.guest_id = guests.id
         LEFT JOIN menu ON orders.menu_id = menu.id
@@ -1654,9 +1727,9 @@ def get_active_orders():
             "id": row[0],
             "guest_name": row[1],
             "item_name": row[2],
-            "time": row[3],
-            "raw_time": row[4].replace(" ", "T") + "Z",
-            "note": row[5],
+            "time": _utc_to_eastern_str(row[3], "%m/%d %H:%M"),
+            "raw_time": row[3].replace(" ", "T") + "Z",
+            "note": row[4],
         }
         for row in cursor.fetchall()
     ]
@@ -1671,21 +1744,27 @@ def get_order_history(date: Optional[str] = None):
     base_query = """
         SELECT orders.id, guests.name,
                COALESCE(orders.custom_item, orders.item_name_snapshot, menu.item_name, 'Removed Drink'),
-               strftime('%m/%d %H:%M', orders.timestamp, 'localtime')
+               orders.timestamp
         FROM orders
         LEFT JOIN guests ON orders.guest_id = guests.id
         LEFT JOIN menu ON orders.menu_id = menu.id
         WHERE orders.status = 'served'
     """
-    if date:
+    start_utc, end_utc = _eastern_date_bounds_utc(date)
+    if start_utc and end_utc:
         cursor.execute(
-            base_query + " AND DATE(orders.timestamp, 'localtime') = ? ORDER BY orders.timestamp DESC",
-            (date,),
+            base_query + " AND orders.timestamp >= ? AND orders.timestamp < ? ORDER BY orders.timestamp DESC",
+            (start_utc, end_utc),
         )
     else:
         cursor.execute(base_query + " ORDER BY orders.timestamp DESC LIMIT 15")
     orders = [
-        {"id": row[0], "guest_name": row[1], "item_name": row[2], "time": row[3]}
+        {
+            "id": row[0],
+            "guest_name": row[1],
+            "item_name": row[2],
+            "time": _utc_to_eastern_str(row[3], "%m/%d %H:%M"),
+        }
         for row in cursor.fetchall()
     ]
     conn.close()
@@ -1697,16 +1776,21 @@ def serve_order(order_id: int, user: str = Depends(verify_bartender)):
     conn = get_db()
     cursor = conn.cursor()
 
-    cursor.execute("SELECT menu_id, keg_history_id FROM orders WHERE id = ?", (order_id,))
+    cursor.execute("SELECT menu_id, keg_history_id FROM orders WHERE id = ? AND status = 'pending'", (order_id,))
     row = cursor.fetchone()
-    if row and row[0] and row[1] is None:
+    if not row:
+        conn.close()
+        return {"message": "Order already served or not found"}
+
+    # Atomically transition pending -> served so double-clicks can never decrement inventory twice
+    cursor.execute("UPDATE orders SET status = 'served' WHERE id = ? AND status = 'pending'", (order_id,))
+    if cursor.rowcount == 1 and row[0] and row[1] is None:
         cursor.execute(
             "UPDATE menu SET current_pours = current_pours - 1 "
             "WHERE id = ? AND current_pours IS NOT NULL AND current_pours > 0",
             (row[0],),
         )
 
-    cursor.execute("UPDATE orders SET status = 'served' WHERE id = ?", (order_id,))
     conn.commit()
     conn.close()
     return {"message": "Order served!"}
@@ -1733,7 +1817,7 @@ def delete_order(order_id: int, user: str = Depends(verify_bartender)):
 
 
 @app.get("/api/guests")
-def get_guests():
+def get_guests(user: str = Depends(verify_bartender)):
     conn = get_db()
     cursor = conn.cursor()
     cursor.execute(
@@ -1759,7 +1843,12 @@ def get_guests():
 
 
 @app.get("/api/guest/{device_id}/history")
-def get_guest_history(device_id: str, guest_name: Optional[str] = None, date: Optional[str] = None):
+def get_guest_history(
+    device_id: str,
+    request: Request,
+    guest_name: Optional[str] = None,
+    date: Optional[str] = None,
+):
     conn = get_db()
     cursor = conn.cursor()
 
@@ -1767,23 +1856,8 @@ def get_guest_history(device_id: str, guest_name: Optional[str] = None, date: Op
     guest = cursor.fetchone()
 
     if not guest:
-        if guest_name:
-            clean_name = guest_name.strip()
-            cursor.execute(
-                "SELECT id, ip_address, location, user_agent FROM guests WHERE LOWER(name) = LOWER(?)",
-                (clean_name,),
-            )
-            existing_guest = cursor.fetchone()
-            if existing_guest:
-                cursor.execute("UPDATE guests SET device_id = ? WHERE id = ?", (device_id, existing_guest[0]))
-                conn.commit()
-                guest = existing_guest
-            else:
-                conn.close()
-                return {"status": "deleted"}
-        else:
-            conn.close()
-            return {"status": "deleted"}
+        conn.close()
+        return {"status": "deleted"}
 
     guest_id, ip, loc, ua = guest
     ip = ip or "Local"
@@ -1801,34 +1875,43 @@ def get_guest_history(device_id: str, guest_name: Optional[str] = None, date: Op
     base_query = """
         SELECT orders.id,
                COALESCE(orders.custom_item, orders.item_name_snapshot, menu.item_name, 'Removed Drink'),
-               strftime('%m/%d %H:%M', orders.timestamp, 'localtime'), orders.status, orders.reject_reason
+               orders.timestamp, orders.status, orders.reject_reason
         FROM orders
         JOIN guests ON orders.guest_id = guests.id
         LEFT JOIN menu ON orders.menu_id = menu.id
         WHERE guests.id = ?
     """
-    if date:
+    start_utc, end_utc = _eastern_date_bounds_utc(date)
+    if start_utc and end_utc:
         cursor.execute(
-            base_query + " AND DATE(orders.timestamp, 'localtime') = ? ORDER BY orders.timestamp DESC",
-            (guest_id, date),
+            base_query + " AND orders.timestamp >= ? AND orders.timestamp < ? ORDER BY orders.timestamp DESC",
+            (guest_id, start_utc, end_utc),
         )
     else:
         cursor.execute(base_query + " ORDER BY orders.timestamp DESC", (guest_id,))
 
     history = [
-        {"id": row[0], "item_name": row[1], "time": row[2], "status": row[3], "reject_reason": row[4]}
+        {
+            "id": row[0],
+            "item_name": row[1],
+            "time": _utc_to_eastern_str(row[2], "%m/%d %H:%M"),
+            "status": row[3],
+            "reject_reason": row[4],
+        }
         for row in cursor.fetchall()
     ]
     conn.close()
 
-    return {
+    resp = {
         "status": "active",
         "history": history,
         "today_count": today_count,
-        "ip": ip,
-        "location": loc,
-        "user_agent": ua,
     }
+    if _is_bartender_request(request):
+        resp["ip"] = ip
+        resp["location"] = loc
+        resp["user_agent"] = ua
+    return resp
 
 
 @app.put("/api/guest/{device_id}/name")

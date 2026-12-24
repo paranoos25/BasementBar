@@ -92,7 +92,7 @@
 
         <div class="flex flex-wrap items-center gap-2">
             <button onclick="fetch('/api/event/trigger/goal')" class="bg-blue-700 hover:bg-blue-600 text-white px-3 py-2 rounded-lg font-bold transition shadow-sm border border-blue-500 text-sm">🚨 GOAL</button>
-            <button onclick="fetch('/api/event/trigger/touchdown'); fetch('https://api.connectedroom.io/buttons/3a466f04-1fbe-4e1b-90ae-04c32e2455dc?secret=CdKiqZZ7y0zQVNZxZ3L8EnDK1XUJaJbEAJsv0bc1uYpSlOZCwBudHzgksOEKcRa06Pnp4jiomkYnBy8UVVJJdV31jAeFIL8KTdIeWmoQR2YOSxHhg4NL2Oi2h5tEjkjw', {mode: 'no-cors'})" class="bg-red-700 hover:bg-red-600 text-white px-3 py-2 rounded-lg font-bold transition shadow-sm border border-red-500 text-sm">🚨 TOUCHDOWN</button>
+            <button onclick="fetch('/api/event/trigger/touchdown')" class="bg-red-700 hover:bg-red-600 text-white px-3 py-2 rounded-lg font-bold transition shadow-sm border border-red-500 text-sm">🚨 TOUCHDOWN</button>
 
             <div class="hidden xl:block h-6 w-px bg-gray-600 mx-0.5"></div>
 
@@ -166,7 +166,7 @@
             <div class="p-5 rounded-2xl flex-1 flex flex-col overflow-hidden shadow-lg themed-panel">
                 <div class="flex justify-between items-center border-b border-gray-700/50 pb-3 mb-4 shrink-0">
                     <h2 class="text-2xl font-bold themed-title-3 drop-shadow-md">Recent Pours</h2>
-                    <input type="date" id="global-history-date" onchange="loadDashboardData()" class="bg-gray-800 text-white rounded-md px-2 py-1.5 text-sm border border-gray-600 focus:outline-none cursor-pointer">
+                    <input type="date" id="global-history-date" onchange="loadDashboardData(true)" class="bg-gray-800 text-white rounded-md px-2 py-1.5 text-sm border border-gray-600 focus:outline-none cursor-pointer">
                 </div>
                 <div id="order-history" class="space-y-3 overflow-y-auto flex-1 pr-2 pb-2"></div>
             </div>
@@ -585,7 +585,15 @@
         let audioCtx = null;
         let editingMenuId = null;
         let currentTeam = 'none';
+        let activeTab = 'live';
         let adminMenuCache = [];
+        let guestsCache = [];
+        let currentGuestDeviceId = null;
+        let currentGuestName = '';
+        let lastTunnelJson = '';
+        let lastOrdersJson = '';
+        let lastHistoryJson = '';
+        let lastGuestsJson = '';
         let kegGraveyardCache = [];
         let kegGraveyardSummary = {};
         let swapKegItemId = null;
@@ -606,6 +614,7 @@
         document.getElementById('sound-selector').value = localStorage.getItem('bar_sound_pref') || 'ding';
 
         function switchTab(tab) {
+            activeTab = tab;
             const liveView = document.getElementById('view-live');
             const menuView = document.getElementById('view-menu');
             const graveyardView = document.getElementById('view-graveyard');
@@ -629,6 +638,7 @@
             if (tab === 'live') {
                 liveView.classList.remove('hidden');
                 btnLive.className = activeBtn;
+                loadDashboardData(true);
             } else if (tab === 'menu') {
                 menuView.classList.remove('hidden');
                 menuView.classList.add('flex');
@@ -699,7 +709,7 @@
                 method: 'PUT',
                 headers: {'Content-Type': 'application/json'},
                 body: JSON.stringify(payload)
-            }).then(() => loadDashboardData());
+            }).then(() => loadDashboardData(true));
         }
 
         function loadSessionSettings() {
@@ -731,7 +741,7 @@
                 body: JSON.stringify({ daily_reset_hour: parseInt(val) })
             }).then(r => r.json()).then(data => {
                 loadSessionSettings();
-                loadDashboardData();
+                loadDashboardData(true);
             });
         }
 
@@ -741,7 +751,7 @@
                     .then(r => r.json())
                     .then(data => {
                         loadSessionSettings();
-                        loadDashboardData();
+                        loadDashboardData(true);
                         alert(`🔄 Fresh session started! (Tracking Tonight's stats from ${data.effective_start_local})`);
                     });
             }
@@ -1042,97 +1052,123 @@
             });
         }
 
-        function loadDashboardData() {
+        function loadDashboardData(force = false) {
             fetch('/api/tunnel/status').then(res => res.json()).then(data => {
+                const tunnelJson = JSON.stringify(data);
+                if (!force && tunnelJson === lastTunnelJson) return;
+                lastTunnelJson = tunnelJson;
                 const badge = document.getElementById('tunnel-badge');
                 if (badge) {
+                    const safeMsg = escapeHtml(data.message);
                     if (data.is_open) {
                         badge.className = "text-xs px-3 py-1 rounded-full bg-green-900/50 text-green-400 border border-green-700 flex items-center shadow-[0_0_10px_rgba(74,222,128,0.2)] whitespace-nowrap";
-                        badge.innerHTML = "🟢 Live: " + data.message;
+                        badge.innerHTML = "🟢 Live: " + safeMsg;
                     } else {
                         badge.className = "text-xs px-3 py-1 rounded-full bg-gray-900 text-gray-400 border border-gray-600 flex items-center whitespace-nowrap";
-                        badge.innerHTML = "🔴 Offline (" + data.message + ")";
+                        badge.innerHTML = "🔴 Offline (" + safeMsg + ")";
                     }
                 }
-            }).catch(e => console.log("Status fetch error"));
+            }).catch(() => {});
 
             fetch('/api/orders/active').then(res => res.json()).then(data => {
-                const queue = document.getElementById('order-queue');
+                const orders = data.orders || [];
                 const orderBadge = document.getElementById('nav-order-badge');
-                queue.innerHTML = '';
 
-                if (data.orders.length === 0) {
-                    queue.innerHTML = '<div class="text-gray-500 italic flex items-center justify-center h-48 text-lg col-span-full">No active orders right now</div>';
+                if (orders.length === 0) {
                     orderBadge.classList.add('hidden');
                 } else {
-                    orderBadge.innerText = data.orders.length;
+                    orderBadge.innerText = orders.length;
                     orderBadge.classList.remove('hidden');
                 }
 
-                const currentIds = data.orders.map(o => o.id);
-
+                const currentIds = orders.map(o => o.id);
                 if (initialLoadComplete) {
                     const hasNew = currentIds.some(id => !knownOrderIds.includes(id));
                     if (hasNew) playNotification();
                 }
-
                 knownOrderIds = currentIds;
                 initialLoadComplete = true;
 
-                data.orders.forEach(order => {
-                    let noteHtml = order.note ? `<div class="text-sm font-bold text-yellow-300 bg-yellow-900/40 p-2 rounded mt-2 border border-yellow-700/50 shadow-inner">💬 ${order.note}</div>` : '';
-                    queue.innerHTML += `
+                const ordersJson = JSON.stringify(orders);
+                if (!force && ordersJson === lastOrdersJson) return;
+                lastOrdersJson = ordersJson;
+
+                const queue = document.getElementById('order-queue');
+                if (orders.length === 0) {
+                    queue.innerHTML = '<div class="text-gray-500 italic flex items-center justify-center h-48 text-lg col-span-full">No active orders right now</div>';
+                    return;
+                }
+
+                queue.innerHTML = orders.map(order => {
+                    let noteHtml = order.note ? `<div class="text-sm font-bold text-yellow-300 bg-yellow-900/40 p-2 rounded mt-2 border border-yellow-700/50 shadow-inner">💬 ${escapeHtml(order.note)}</div>` : '';
+                    return `
                         <div class="bg-gray-800 p-4 rounded-xl border-l-[6px] border-blue-500 shadow flex flex-col">
                             <div class="flex justify-between items-start mb-2">
-                                <h2 class="text-lg font-bold text-white">${order.guest_name}</h2>
+                                <h2 class="text-lg font-bold text-white">${escapeHtml(order.guest_name)}</h2>
                                 <div class="text-right">
-                                    <span class="text-xs text-gray-400 block">${order.time}</span>
-                                    <span class="order-timer text-sm font-bold text-gray-400 mt-0.5 block" data-time="${order.raw_time}">Wait: 0m 00s</span>
+                                    <span class="text-xs text-gray-400 block">${escapeHtml(order.time)}</span>
+                                    <span class="order-timer text-sm font-bold text-gray-400 mt-0.5 block" data-time="${escapeHtml(order.raw_time)}">Wait: 0m 00s</span>
                                 </div>
                             </div>
-                            <p class="text-xl text-blue-300 font-bold mb-1 leading-tight">${order.item_name}</p>
+                            <p class="text-xl text-blue-300 font-bold mb-1 leading-tight">${escapeHtml(order.item_name)}</p>
                             ${noteHtml}
                             <div class="flex gap-3 mt-4 pt-2">
-                                <button onclick="serveOrder(${order.id})" class="flex-1 bg-green-600 hover:bg-green-500 py-2 rounded-lg text-base font-bold transition shadow">Serve</button>
+                                <button onclick="serveOrder(${order.id}, this)" class="flex-1 bg-green-600 hover:bg-green-500 py-2 rounded-lg text-base font-bold transition shadow">Serve</button>
                                 <button onclick="rejectOrder(${order.id})" class="bg-red-600 hover:bg-red-500 px-4 py-2 rounded-lg text-base font-bold transition shadow">Reject</button>
                             </div>
                         </div>
                     `;
-                });
+                }).join('');
 
                 updateTimers();
-            });
+            }).catch(() => {});
+
+            if (activeTab !== 'live' && !force) return;
 
             let dateFilter = document.getElementById('global-history-date').value;
             let url = '/api/orders/history';
-            if (dateFilter) url += `?date=${dateFilter}`;
+            if (dateFilter) url += `?date=${encodeURIComponent(dateFilter)}`;
 
             fetch(url).then(res => res.json()).then(data => {
+                const orders = data.orders || [];
+                const historyJson = dateFilter + '|' + JSON.stringify(orders);
+                if (!force && historyJson === lastHistoryJson) return;
+                lastHistoryJson = historyJson;
+
                 const history = document.getElementById('order-history');
-                history.innerHTML = '';
-                if (data.orders.length === 0) history.innerHTML = '<p class="text-gray-500 italic text-base">No orders found.</p>';
-                data.orders.forEach(order => {
-                    history.innerHTML += `
-                        <div class="bg-gray-800 p-3 rounded-lg flex justify-between items-center shadow-sm">
-                            <div>
-                                <p class="font-bold text-base text-gray-200">${order.guest_name}</p>
-                                <p class="text-sm text-blue-300">${order.item_name}</p>
-                            </div>
-                            <span class="text-sm text-gray-400">${order.time}</span>
+                if (orders.length === 0) {
+                    history.innerHTML = '<p class="text-gray-500 italic text-base">No orders found.</p>';
+                    return;
+                }
+                history.innerHTML = orders.map(order => `
+                    <div class="bg-gray-800 p-3 rounded-lg flex justify-between items-center shadow-sm">
+                        <div>
+                            <p class="font-bold text-base text-gray-200">${escapeHtml(order.guest_name)}</p>
+                            <p class="text-sm text-blue-300">${escapeHtml(order.item_name)}</p>
                         </div>
-                    `;
-                });
-            });
+                        <span class="text-sm text-gray-400">${escapeHtml(order.time)}</span>
+                    </div>
+                `).join('');
+            }).catch(() => {});
 
             if (document.getElementById('guest-box-title').innerText.includes('Guest Directory')) {
-                loadGuests();
+                loadGuests(force);
             }
         }
 
-        function serveOrder(orderId) {
+        function serveOrder(orderId, btnEl = null) {
+            if (btnEl) {
+                btnEl.disabled = true;
+                btnEl.classList.add('opacity-50', 'cursor-not-allowed');
+            }
             fetch(`/api/orders/${orderId}/serve`, { method: 'POST' }).then(() => {
-                loadDashboardData();
+                loadDashboardData(true);
                 loadMenuAdmin();
+            }).catch(() => {
+                if (btnEl) {
+                    btnEl.disabled = false;
+                    btnEl.classList.remove('opacity-50', 'cursor-not-allowed');
+                }
             });
         }
 
@@ -1143,16 +1179,18 @@
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ reason: reason.trim() })
-                }).then(() => loadDashboardData());
+                }).then(() => loadDashboardData(true));
             }
         }
 
-        function deleteOrder(orderId, guestName, deviceId) {
+        function deleteOrder(orderId) {
             if (confirm("Permanently delete this order? It will be removed from all stats and leaderboards.")) {
                 fetch(`/api/orders/${orderId}`, { method: 'DELETE' }).then(() => {
-                    let dateFilter = document.getElementById('global-history-date') ? document.getElementById('global-history-date').value : '';
-                    viewGuestHistory(guestName, deviceId, dateFilter);
-                    loadDashboardData();
+                    let dateFilter = document.getElementById('guest-history-date') ? document.getElementById('guest-history-date').value : '';
+                    if (currentGuestDeviceId) {
+                        viewGuestHistory(currentGuestName, currentGuestDeviceId, dateFilter);
+                    }
+                    loadDashboardData(true);
                 });
             }
         }
@@ -1263,22 +1301,15 @@
                 return;
             }
 
-            filtered.forEach(item => {
+            menuList.innerHTML = filtered.map(item => {
                 let details = [];
-                if (item.abv) details.push(`💧 ${item.abv}`);
-                if (item.calories) details.push(`🔥 ${item.calories} cal`);
+                if (item.abv) details.push(`💧 ${escapeHtml(item.abv)}`);
+                if (item.calories) details.push(`🔥 ${escapeHtml(item.calories)} cal`);
                 let detailStr = details.length > 0 ? `<div class="text-xs text-gray-400 mt-1 font-medium">${details.join(' &nbsp;•&nbsp; ')}</div>` : '';
-                let notesStr = item.notes ? `<div class="text-xs text-gray-500 italic mt-0.5 truncate">${item.notes}</div>` : '';
+                let notesStr = item.notes ? `<div class="text-xs text-gray-500 italic mt-0.5 truncate">${escapeHtml(item.notes)}</div>` : '';
 
-                let safeName = item.item_name.replace(/'/g, "\\'").replace(/"/g, '&quot;');
-                let safeCat = item.category.replace(/'/g, "\\'");
-                let safeAbv = (item.abv || '').replace(/'/g, "\\'");
-                let safeCal = (item.calories || '').replace(/'/g, "\\'");
-                let safeNotes = (item.notes || '').replace(/'/g, "\\'").replace(/"/g, '&quot;');
-                let safeContainer = (item.container || '').replace(/'/g, "\\'");
+                let containerBadge = item.container ? `<span class="text-[10px] text-gray-300 uppercase tracking-widest bg-gray-900 px-2 py-0.5 rounded border border-gray-600">${escapeHtml(item.container)}</span>` : '';
 
-                let containerBadge = item.container ? `<span class="text-[10px] text-gray-300 uppercase tracking-widest bg-gray-900 px-2 py-0.5 rounded border border-gray-600">${item.container}</span>` : '';
-                
                 let invBadge = '';
                 let progressBarHtml = '';
                 let stepperHtml = '';
@@ -1320,8 +1351,6 @@
 
                 let isDraft = item.container === 'Draft';
                 let canReset = !isDraft && (item.container === 'Liquor' || item.category === 'Wine' || item.max_pours > 0);
-                let invVal = item.current_pours !== null && item.current_pours !== undefined ? item.current_pours : "''";
-                let maxVal = item.max_pours !== null && item.max_pours !== undefined ? item.max_pours : "''";
                 let tappedBadge = (isDraft && item.tapped_at) ? `<span class="text-[10px] text-amber-300/90 bg-amber-950/50 border border-amber-800/60 px-2 py-0.5 rounded font-semibold">Tapped ${escapeHtml(item.tapped_at)}</span>` : '';
 
                 let cardBorder = item.is_special ? 'border-yellow-500/90 bg-gray-800/95 shadow-[0_0_12px_rgba(234,179,8,0.15)]' : 'border-gray-700/80 bg-gray-800 hover:border-gray-500';
@@ -1330,21 +1359,21 @@
                     : 'bg-gray-900 text-gray-400 border-gray-700 hover:text-yellow-300 hover:border-yellow-600';
                 let starLabel = item.is_special ? '⭐ Special' : '☆ Special';
 
-                menuList.innerHTML += `
+                return `
                     <div class="flex flex-col justify-between p-4 rounded-xl shadow border transition ${cardBorder}">
                         <div>
                             <div class="flex justify-between items-start gap-2">
-                                <h3 class="font-bold text-base text-gray-100 leading-snug">${item.item_name}</h3>
+                                <h3 class="font-bold text-base text-gray-100 leading-snug">${escapeHtml(item.item_name)}</h3>
                                 <div class="flex gap-1 shrink-0 flex-wrap justify-end">
                                     <button onclick="toggleSpecial(${item.id})" class="${starBtnClass} text-xs font-bold px-2 py-1 rounded-lg border transition" title="Toggle Bartender's Special">${starLabel}</button>
                                     ${isDraft ? `<button onclick="openSwapKegModal(${item.id})" class="text-amber-300 hover:text-white hover:bg-amber-600 text-xs font-bold px-2 py-1 bg-amber-950/70 rounded-lg border border-amber-600/70 transition" title="Archive old keg stats & tap a new keg">🔄 Swap Keg</button>` : ''}
-                                    ${canReset ? `<button onclick="resetKeg(${item.id}, '${safeName}')" class="text-green-400 hover:text-white hover:bg-green-700 text-xs font-bold px-2 py-1 bg-gray-900 rounded-lg border border-gray-700 transition" title="Reset back to full max capacity">Reset</button>` : ''}
-                                    <button onclick="editMenuItem(${item.id}, '${safeName}', '${safeCat}', '${safeAbv}', '${safeCal}', '${safeNotes}', '${safeContainer}', ${invVal}, ${maxVal})" class="text-blue-400 hover:text-white hover:bg-blue-600 text-xs font-bold px-2 py-1 bg-gray-900 rounded-lg border border-gray-700 transition">Edit</button>
+                                    ${canReset ? `<button onclick="resetKegById(${item.id})" class="text-green-400 hover:text-white hover:bg-green-700 text-xs font-bold px-2 py-1 bg-gray-900 rounded-lg border border-gray-700 transition" title="Reset back to full max capacity">Reset</button>` : ''}
+                                    <button onclick="editMenuItemById(${item.id})" class="text-blue-400 hover:text-white hover:bg-blue-600 text-xs font-bold px-2 py-1 bg-gray-900 rounded-lg border border-gray-700 transition">Edit</button>
                                     <button onclick="removeMenuItem(${item.id})" class="text-red-400 hover:text-white hover:bg-red-600 text-xs font-bold px-2 py-1 bg-gray-900 rounded-lg border border-gray-700 transition">Del</button>
                                 </div>
                             </div>
                             <div class="flex flex-wrap items-center gap-1.5 mt-2">
-                                <span class="text-[10px] text-blue-300 uppercase tracking-widest bg-blue-950/60 border border-blue-800/60 px-2 py-0.5 rounded font-semibold">${item.category}</span>
+                                <span class="text-[10px] text-blue-300 uppercase tracking-widest bg-blue-950/60 border border-blue-800/60 px-2 py-0.5 rounded font-semibold">${escapeHtml(item.category)}</span>
                                 ${containerBadge}
                                 ${invBadge}
                                 ${tappedBadge}
@@ -1355,7 +1384,7 @@
                         ${stepperHtml}
                     </div>
                 `;
-            });
+            }).join('');
         }
 
         function quickLookup() {
@@ -1469,6 +1498,22 @@
             document.getElementById('new-item-name').focus();
         }
 
+        function editMenuItemById(id) {
+            const item = adminMenuCache.find(m => m.id === id);
+            if (!item) return;
+            editMenuItem(
+                item.id,
+                item.item_name || '',
+                item.category || 'Beer',
+                item.abv || '',
+                item.calories || '',
+                item.notes || '',
+                item.container || '',
+                item.current_pours,
+                item.max_pours
+            );
+        }
+
         function editMenuItem(id, name, cat, abv, cal, notes, container, currentInv, maxInv) {
             editingMenuId = id;
             document.getElementById('form-mode-title').innerText = `✏️ Editing: ${name}`;
@@ -1477,7 +1522,7 @@
             document.getElementById('new-item-name').value = name;
             document.getElementById('new-item-category').value = cat;
             document.getElementById('new-item-container').value = container || '';
-            document.getElementById('new-item-max-inventory').value = maxInv !== undefined && maxInv !== null && maxInv !== '' ? maxInv : (currentInv || '');
+            document.getElementById('new-item-max-inventory').value = maxInv !== undefined && maxInv !== null && maxInv !== '' ? maxInv : (currentInv !== undefined && currentInv !== null ? currentInv : '');
             document.getElementById('new-item-inventory').value = currentInv !== undefined && currentInv !== null ? currentInv : '';
             document.getElementById('new-item-abv').value = abv;
             document.getElementById('new-item-cal').value = cal;
@@ -1550,6 +1595,11 @@
             if(confirm("Remove this drink?")) {
                 fetch(`/api/menu/${itemId}`, { method: 'DELETE' }).then(() => loadMenuAdmin());
             }
+        }
+
+        function resetKegById(itemId) {
+            const item = adminMenuCache.find(m => m.id === itemId);
+            resetKeg(itemId, item ? item.item_name : 'this drink');
         }
 
         function resetKeg(itemId, name) {
@@ -2201,34 +2251,62 @@
                 closeLogPastKegModal();
                 loadKegGraveyard();
                 loadMenuAdmin();
-                loadDashboardData();
+                loadDashboardData(true);
             })
             .catch(err => alert(err.message || 'Error logging past keg'));
+        }
+
+        function editGuestNameByIdx(idx) {
+            const g = guestsCache[idx];
+            if (g) editGuestName(g.device_id, g.name);
         }
 
         function editGuestName(deviceId, oldName) {
             let newName = prompt("Edit guest name:", oldName);
             if (newName && newName.trim() !== "" && newName !== oldName) {
-                fetch(`/api/guest/${deviceId}/name`, {
+                fetch(`/api/guest/${encodeURIComponent(deviceId)}/name`, {
                     method: 'PUT',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ new_name: newName.trim() })
-                }).then(() => loadDashboardData());
+                }).then(() => loadDashboardData(true));
             }
         }
 
-        function loadGuests() {
+        function viewGuestHistoryByIdx(idx) {
+            const g = guestsCache[idx];
+            if (g) viewGuestHistory(g.name, g.device_id);
+        }
+
+        function toggleCutoffByIdx(idx) {
+            const g = guestsCache[idx];
+            if (g) toggleCutoff(g.device_id);
+        }
+
+        function deleteGuestByIdx(idx) {
+            const g = guestsCache[idx];
+            if (g) deleteGuest(g.device_id, g.name);
+        }
+
+        function loadGuests(force = false) {
             fetch('/api/guests').then(res => res.json()).then(data => {
+                const guests = data.guests || [];
+                const guestsJson = JSON.stringify(guests);
+                if (!force && guestsJson === lastGuestsJson) return;
+                lastGuestsJson = guestsJson;
+                guestsCache = guests;
+
                 const container = document.getElementById('guest-list-container');
-                container.innerHTML = '';
-                if (data.guests.length === 0) container.innerHTML = '<p class="text-gray-500 italic text-base">No guests yet.</p>';
-                data.guests.forEach(g => {
+                if (guests.length === 0) {
+                    container.innerHTML = '<p class="text-gray-500 italic text-base">No guests yet.</p>';
+                    return;
+                }
+                container.innerHTML = guests.map((g, idx) => {
                     let cutoffBtnClass = g.is_cut_off ? 'bg-orange-800 text-orange-200 hover:bg-orange-700' : 'bg-green-700 text-white hover:bg-green-600';
                     let cutoffText = g.is_cut_off ? 'Cut Off' : 'Active';
 
                     let ipText = g.ip ? g.ip : 'Local';
                     let locText = g.loc && g.loc !== 'Local' ? g.loc : '';
-                    let locBadge = locText ? `<span class="bg-gray-700 px-1.5 py-0.5 rounded text-[10px] ml-1 uppercase tracking-wider text-gray-300 border border-gray-600">${locText}</span>` : '';
+                    let locBadge = locText ? `<span class="bg-gray-700 px-1.5 py-0.5 rounded text-[10px] ml-1 uppercase tracking-wider text-gray-300 border border-gray-600">${escapeHtml(locText)}</span>` : '';
 
                     let deviceText = 'Unknown Device';
                     if (g.ua) {
@@ -2239,94 +2317,102 @@
                         else deviceText = '🌐 ' + g.ua.substring(0, 15) + '...';
                     }
 
-                    container.innerHTML += `
+                    return `
                         <div class="bg-gray-800 hover:bg-gray-700 rounded-xl flex justify-between items-center shadow-sm mb-2 transition overflow-hidden">
-                            <button onclick="viewGuestHistory('${g.name.replace(/'/g, "\\'")}', '${g.device_id}')" class="flex-1 text-left pl-4 pr-2 py-2 truncate">
+                            <button onclick="viewGuestHistoryByIdx(${idx})" class="flex-1 text-left pl-4 pr-2 py-2 truncate">
                                 <div class="flex items-center">
-                                    <span class="font-bold text-lg text-gray-200">${g.name}</span>
+                                    <span class="font-bold text-lg text-gray-200">${escapeHtml(g.name)}</span>
                                     <span class="text-gray-400 text-xs ml-2">View ➔</span>
                                 </div>
-                                ${g.aliases ? `<div class="text-[11px] text-amber-400/90 italic truncate">Formerly: ${g.aliases}</div>` : ''}
+                                ${g.aliases ? `<div class="text-[11px] text-amber-400/90 italic truncate">Formerly: ${escapeHtml(g.aliases)}</div>` : ''}
                                 <div class="text-[11px] text-gray-400 flex items-center gap-1.5">
-                                    <span class="text-blue-400">${ipText}</span>
+                                    <span class="text-blue-400">${escapeHtml(ipText)}</span>
                                     ${locBadge}
-                                    <span class="text-gray-500">• ${deviceText}</span>
+                                    <span class="text-gray-500">• ${escapeHtml(deviceText)}</span>
                                 </div>
                             </button>
                             <div class="flex shrink-0">
-                                <button onclick="editGuestName('${g.device_id}', '${g.name.replace(/'/g, "\\'")}')" class="px-3 py-3 text-sm font-bold bg-gray-900 hover:bg-gray-700 transition text-blue-400" title="Edit Name">✏️</button>
-                                <button onclick="toggleCutoff('${g.device_id}')" class="px-3 py-3 text-[11px] uppercase tracking-wider font-bold border-l border-r border-gray-700 transition ${cutoffBtnClass}" title="Toggle Cutoff">${cutoffText}</button>
-                                <button onclick="deleteGuest('${g.device_id}', '${g.name.replace(/'/g, "\\'")}')" class="text-red-400 hover:text-red-300 px-3 py-3 text-sm font-bold bg-gray-900 hover:bg-gray-700 transition" title="Delete Guest">✕</button>
+                                <button onclick="editGuestNameByIdx(${idx})" class="px-3 py-3 text-sm font-bold bg-gray-900 hover:bg-gray-700 transition text-blue-400" title="Edit Name">✏️</button>
+                                <button onclick="toggleCutoffByIdx(${idx})" class="px-3 py-3 text-[11px] uppercase tracking-wider font-bold border-l border-r border-gray-700 transition ${cutoffBtnClass}" title="Toggle Cutoff">${cutoffText}</button>
+                                <button onclick="deleteGuestByIdx(${idx})" class="text-red-400 hover:text-red-300 px-3 py-3 text-sm font-bold bg-gray-900 hover:bg-gray-700 transition" title="Delete Guest">✕</button>
                             </div>
                         </div>
                     `;
-                });
-            });
+                }).join('');
+            }).catch(() => {});
         }
 
         function toggleCutoff(deviceId) {
-            fetch(`/api/guest/${deviceId}/toggle_cutoff`, { method: 'POST' }).then(() => loadDashboardData());
+            fetch(`/api/guest/${encodeURIComponent(deviceId)}/toggle_cutoff`, { method: 'POST' }).then(() => loadDashboardData(true));
         }
 
         function deleteGuest(deviceId, name) {
             if (confirm(`Are you sure you want to permanently delete ${name} and all their history?`)) {
-                fetch(`/api/guest/${deviceId}`, { method: 'DELETE' }).then(() => loadDashboardData());
+                fetch(`/api/guest/${encodeURIComponent(deviceId)}`, { method: 'DELETE' }).then(() => loadDashboardData(true));
             }
         }
 
         function viewGuestHistory(name, deviceId, dateFilter = '') {
+            currentGuestName = name;
+            currentGuestDeviceId = deviceId;
+
             document.getElementById('guest-box-title').innerHTML = `
                 <div class="flex items-center justify-between w-full">
                     <div>
                         <button onclick="showGuestList()" class="text-sm font-bold text-blue-400 hover:text-blue-300 mr-3">⬅ Back</button>
-                        <span class="text-xl font-bold text-gray-200">${name}'s Log</span>
+                        <span class="text-xl font-bold text-gray-200">${escapeHtml(name)}'s Log</span>
                     </div>
-                    <input type="date" value="${dateFilter}" onchange="viewGuestHistory('${name.replace(/'/g, "\\'")}', '${deviceId}', this.value)" class="bg-gray-800 text-white rounded-md px-2 py-1 text-xs border border-gray-600 focus:outline-none cursor-pointer">
+                    <input type="date" id="guest-history-date" value="${escapeHtml(dateFilter)}" onchange="viewGuestHistory(currentGuestName, currentGuestDeviceId, this.value)" class="bg-gray-800 text-white rounded-md px-2 py-1 text-xs border border-gray-600 focus:outline-none cursor-pointer">
                 </div>
             `;
 
-            let url = `/api/guest/${deviceId}/history`;
-            if (dateFilter) url += `?date=${dateFilter}`;
+            let url = `/api/guest/${encodeURIComponent(deviceId)}/history`;
+            if (dateFilter) url += `?date=${encodeURIComponent(dateFilter)}`;
 
             fetch(url).then(res => res.json()).then(data => {
                 const container = document.getElementById('guest-list-container');
-                container.innerHTML = '';
+                let html = '';
 
                 if (data.status === "active") {
-                    container.innerHTML += `
+                    html += `
                         <div class="bg-gray-900 border border-gray-700 p-3 rounded-lg mb-3 text-xs font-mono text-gray-400 space-y-1.5">
-                            <p><span class="text-gray-500 font-bold uppercase tracking-widest text-[10px]">IP Address:</span><br> <span class="select-all cursor-text text-gray-200 hover:text-white bg-gray-800 rounded px-1">${data.ip}</span></p>
-                            <p><span class="text-gray-500 font-bold uppercase tracking-widest text-[10px]">Location:</span><br> <span class="select-all cursor-text text-gray-200 hover:text-white bg-gray-800 rounded px-1">${data.location}</span></p>
-                            <p><span class="text-gray-500 font-bold uppercase tracking-widest text-[10px]">Browser/Device:</span><br> <span class="select-all cursor-text text-gray-200 hover:text-white bg-gray-800 rounded px-1 break-all">${data.user_agent}</span></p>
+                            <p><span class="text-gray-500 font-bold uppercase tracking-widest text-[10px]">IP Address:</span><br> <span class="select-all cursor-text text-gray-200 hover:text-white bg-gray-800 rounded px-1">${escapeHtml(data.ip || 'Local')}</span></p>
+                            <p><span class="text-gray-500 font-bold uppercase tracking-widest text-[10px]">Location:</span><br> <span class="select-all cursor-text text-gray-200 hover:text-white bg-gray-800 rounded px-1">${escapeHtml(data.location || 'Local')}</span></p>
+                            <p><span class="text-gray-500 font-bold uppercase tracking-widest text-[10px]">Browser/Device:</span><br> <span class="select-all cursor-text text-gray-200 hover:text-white bg-gray-800 rounded px-1 break-all">${escapeHtml(data.user_agent || 'Unknown')}</span></p>
                         </div>
                     `;
                 }
 
-                if (data.history.length === 0) {
-                    container.innerHTML += '<p class="text-gray-500 italic text-sm mt-4">No orders found.</p>';
+                const history = data.history || [];
+                if (history.length === 0) {
+                    html += '<p class="text-gray-500 italic text-sm mt-4">No orders found.</p>';
+                    container.innerHTML = html;
                     return;
                 }
 
-                data.history.forEach(order => {
+                html += history.map(order => {
                     let textStyle = order.status === 'rejected' ? 'text-gray-500 line-through' : 'text-blue-300';
-                    let reasonText = order.reject_reason ? ` <span class="text-xs text-red-400 ml-1">(${order.reject_reason})</span>` : '';
+                    let reasonText = order.reject_reason ? ` <span class="text-xs text-red-400 ml-1">(${escapeHtml(order.reject_reason)})</span>` : '';
 
-                    container.innerHTML += `
+                    return `
                         <div class="bg-gray-800 p-3 rounded-lg flex justify-between items-center text-sm shadow-sm mb-2 group">
                             <div class="flex-1">
-                                <span class="${textStyle} font-semibold">${order.item_name}${reasonText}</span>
+                                <span class="${textStyle} font-semibold">${escapeHtml(order.item_name)}${reasonText}</span>
                             </div>
                             <div class="flex items-center gap-3 shrink-0">
-                                <span class="text-gray-400 text-xs">${order.time}</span>
-                                <button onclick="deleteOrder(${order.id}, '${name.replace(/'/g, "\\'")}', '${deviceId}')" class="text-gray-500 hover:text-red-400 transition-colors" title="Permanently delete order">🗑️</button>
+                                <span class="text-gray-400 text-xs">${escapeHtml(order.time)}</span>
+                                <button onclick="deleteOrder(${order.id})" class="text-gray-500 hover:text-red-400 transition-colors" title="Permanently delete order">🗑️</button>
                             </div>
                         </div>
                     `;
-                });
-            });
+                }).join('');
+                container.innerHTML = html;
+            }).catch(() => {});
         }
 
         function showGuestList() {
+            currentGuestDeviceId = null;
+            currentGuestName = '';
             document.getElementById('guest-box-title').innerHTML = `
                 <h2 class="text-2xl font-bold themed-title-4 drop-shadow-md">Guest Directory</h2>
                 <div class="flex items-center gap-2">
@@ -2336,7 +2422,7 @@
                 </div>
             `;
             loadDailyCode();
-            loadGuests();
+            loadGuests(true);
         }
 
         document.addEventListener('keydown', (e) => {
@@ -2351,10 +2437,10 @@
         loadSessionSettings();
         loadDailyCode();
         loadSpecialsTitle();
-        loadDashboardData();
+        loadDashboardData(true);
         loadMenuAdmin();
         loadKegGraveyard();
-        setInterval(loadDashboardData, 1000);
+        setInterval(() => loadDashboardData(false), 2000);
         setInterval(updateTimers, 1000);
     </script>
 </body>

@@ -69,12 +69,6 @@
             animation-iteration-count: infinite;
         }
 
-        @keyframes progress {
-            0% { width: 0%; }
-            100% { width: 100%; }
-        }
-        .animate-progress { animation: progress 15s linear infinite; }
-
         @keyframes flashGoal {
             0%, 100% { background-color: #1e3a8a; }
             50% { background-color: #ca8a04; }
@@ -152,8 +146,8 @@
                 🏒 Basement Bar 🏈
             </h1>
         </div>
-        <div class="w-full h-[6px] bg-gray-700">
-            <div class="h-full bg-blue-500 animate-progress relative shadow-[0_0_15px_rgba(59,130,246,0.8)]">
+        <div class="w-full h-[6px] bg-gray-700 overflow-hidden">
+            <div id="slide-progress-bar" class="h-full bg-blue-500 relative shadow-[0_0_15px_rgba(59,130,246,0.8)] transition-all duration-100 ease-linear" style="width: 0%">
                 <div class="absolute right-0 top-0 w-4 h-full bg-white opacity-50 shadow-[0_0_10px_#fff]"></div>
             </div>
         </div>
@@ -365,7 +359,7 @@
 
         function fetchPasscode() {
             Promise.all([
-                fetch('/api/settings/code').then(r => r.json()),
+                fetch('/api/settings/code').then(r => r.ok ? r.json() : {}).catch(() => ({})),
                 fetch('/api/settings/status').then(r => r.json()).catch(() => ({}))
             ]).then(([data, statusData]) => {
                 if (statusData && statusData.bar_status) {
@@ -375,14 +369,28 @@
                 if (currentBarStatus === 'closed') {
                     el.innerText = "CLOSED";
                     el.className = "text-8xl font-black text-red-400 tracking-widest uppercase break-all text-center";
-                } else if (data.code && data.code.trim() !== '') {
+                } else if (data && data.code && data.code.trim() !== '') {
                     el.innerText = data.code;
                     el.className = "text-8xl font-black text-white tracking-widest uppercase break-all text-center";
-                } else {
+                } else if (data && 'code' in data) {
                     el.innerText = "OPEN";
                     el.className = "text-8xl font-black text-green-400 tracking-widest uppercase break-all text-center";
+                } else {
+                    el.innerText = "ASK BAR";
+                    el.className = "text-7xl font-black text-amber-300 tracking-widest uppercase break-all text-center";
                 }
             }).catch(() => {});
+        }
+
+        const SLIDE_DURATION_MS = 15000;
+        const PROGRESS_TICK_MS = 100;
+        let slideElapsedMs = 0;
+
+        function updateProgressBar() {
+            const bar = document.getElementById('slide-progress-bar');
+            if (!bar) return;
+            const pct = isPaused ? 0 : Math.min(100, (slideElapsedMs / SLIDE_DURATION_MS) * 100);
+            bar.style.width = pct + '%';
         }
 
         function applyView(targetIndex) {
@@ -403,25 +411,39 @@
         }
 
         function rotateViews() {
-            if (!isPaused) {
-                let nextIdx = (currentView + 1) % views.length;
-                if (views[nextIdx] === 'view-graveyard' && kegGraveyardCache.length === 0) {
-                    nextIdx = (nextIdx + 1) % views.length;
-                }
-                applyView(nextIdx);
+            let nextIdx = (currentView + 1) % views.length;
+            if (views[nextIdx] === 'view-graveyard' && kegGraveyardCache.length === 0) {
+                nextIdx = (nextIdx + 1) % views.length;
             }
+            slideElapsedMs = 0;
+            applyView(nextIdx);
+            updateProgressBar();
         }
 
         function startRotation() {
             if (autoRotateInterval) clearInterval(autoRotateInterval);
-            autoRotateInterval = setInterval(rotateViews, 15000);
+            slideElapsedMs = 0;
+            updateProgressBar();
+            autoRotateInterval = setInterval(() => {
+                if (isPaused) {
+                    updateProgressBar();
+                    return;
+                }
+                slideElapsedMs += PROGRESS_TICK_MS;
+                if (slideElapsedMs >= SLIDE_DURATION_MS) {
+                    rotateViews();
+                } else {
+                    updateProgressBar();
+                }
+            }, PROGRESS_TICK_MS);
         }
 
         function manualJump(viewId, index) {
             applyView(index);
             isPaused = true;
+            slideElapsedMs = 0;
             document.getElementById('play-pause-btn').innerHTML = "▶️ Play";
-            startRotation();
+            updateProgressBar();
         }
 
         function toggleAutoRotate() {
@@ -429,9 +451,12 @@
             const btn = document.getElementById('play-pause-btn');
             if (isPaused) {
                 btn.innerHTML = "▶️ Play";
+                slideElapsedMs = 0;
+                updateProgressBar();
             } else {
                 btn.innerHTML = "⏸️ Pause";
-                startRotation();
+                slideElapsedMs = 0;
+                updateProgressBar();
             }
         }
 
@@ -447,7 +472,7 @@
                     } else {
                         statsCache.all_time.slice(0, 5).forEach((g, i) => {
                             let rank = i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : '🍺';
-                            html += `<div class="flex justify-between items-center text-4xl gap-4"><span class="font-bold text-gray-100 break-words leading-tight flex-1">${rank} ${g.name}</span><span class="font-black text-yellow-400 text-5xl bg-yellow-900/40 px-4 py-2 rounded-xl border border-yellow-700 shrink-0">${g.count}</span></div>`;
+                            html += `<div class="flex justify-between items-center text-4xl gap-4"><span class="font-bold text-gray-100 break-words leading-tight flex-1">${rank} ${escapeDashHtml(g.name)}</span><span class="font-black text-yellow-400 text-5xl bg-yellow-900/40 px-4 py-2 rounded-xl border border-yellow-700 shrink-0">${g.count}</span></div>`;
                         });
                     }
                     html += '</div>';
@@ -460,7 +485,7 @@
                         html += '<div class="text-4xl text-gray-400 italic flex items-center justify-center h-full">No data yet</div>';
                     } else {
                         statsCache.popular.slice(0, 5).forEach(d => {
-                            html += `<div class="flex justify-between items-center text-4xl gap-4"><span class="font-bold text-gray-100 break-words leading-tight flex-1">${d.name}</span><span class="font-black text-purple-400 text-5xl bg-purple-900/40 px-4 py-2 rounded-xl border border-purple-700 shrink-0">${d.count}</span></div>`;
+                            html += `<div class="flex justify-between items-center text-4xl gap-4"><span class="font-bold text-gray-100 break-words leading-tight flex-1">${escapeDashHtml(d.name)}</span><span class="font-black text-purple-400 text-5xl bg-purple-900/40 px-4 py-2 rounded-xl border border-purple-700 shrink-0">${d.count}</span></div>`;
                         });
                     }
                     html += '</div>';
@@ -482,7 +507,7 @@
                     data.orders.slice(0, 3).forEach((order, index) => {
                         let extraClass = index === 0 ? 'bg-gray-900/80 border-l-[8px] border-green-500 animate-pulse' : 'bg-gray-900/50 border-l-[4px] border-blue-500';
                         let nameColor = index === 0 ? 'text-green-300' : 'text-white';
-                        q.innerHTML += `<div class="flex justify-between items-center p-3 rounded-2xl ${extraClass} shadow-lg gap-4 shrink-0"><div class="text-3xl font-black ${nameColor} uppercase break-words leading-tight w-[45%]">${order.guest_name}</div><div class="text-2xl text-blue-200 font-bold text-right break-words leading-tight w-[50%]">${order.item_name}</div></div>`;
+                        q.innerHTML += `<div class="flex justify-between items-center p-3 rounded-2xl ${extraClass} shadow-lg gap-4 shrink-0"><div class="text-3xl font-black ${nameColor} uppercase break-words leading-tight w-[45%]">${escapeDashHtml(order.guest_name)}</div><div class="text-2xl text-blue-200 font-bold text-right break-words leading-tight w-[50%]">${escapeDashHtml(order.item_name)}</div></div>`;
                     });
                     if (data.orders.length > 3) {
                         q.innerHTML += `<div class="text-center text-2xl text-gray-300 font-bold shrink-0">+ ${data.orders.length - 3} more waiting</div>`;
@@ -503,7 +528,7 @@
                     tt.innerHTML = '<div class="text-4xl text-gray-400 italic flex items-center justify-center h-full">Quiet night so far...</div>';
                 } else {
                     data.tonight.slice(0, 5).forEach(g => {
-                        tt.innerHTML += `<div class="flex justify-between items-center text-4xl gap-4"><span class="font-bold text-gray-100 break-words leading-tight flex-1">${g.name}</span><span class="font-black text-blue-400 text-5xl bg-blue-900/40 px-4 py-2 rounded-xl border border-blue-700 shrink-0">${g.count}</span></div>`;
+                        tt.innerHTML += `<div class="flex justify-between items-center text-4xl gap-4"><span class="font-bold text-gray-100 break-words leading-tight flex-1">${escapeDashHtml(g.name)}</span><span class="font-black text-blue-400 text-5xl bg-blue-900/40 px-4 py-2 rounded-xl border border-blue-700 shrink-0">${g.count}</span></div>`;
                     });
                 }
                 statsCache.all_time = data.all_time;
@@ -546,8 +571,8 @@
                 if (data.wall_of_shame.cut_offs.length > 0 || data.wall_of_shame.rejects.length > 0) {
                     let items = [];
                     if (isClosed) items.push("🔴 BAR IS CURRENTLY CLOSED 🔴");
-                    data.wall_of_shame.cut_offs.forEach(name => items.push(`🚫 CUT OFF: ${name} 🚫`));
-                    data.wall_of_shame.rejects.forEach(r => items.push(`❌ REJECTED - ${r.name}: "${r.reason}"`));
+                    data.wall_of_shame.cut_offs.forEach(name => items.push(`🚫 CUT OFF: ${escapeDashHtml(name)} 🚫`));
+                    data.wall_of_shame.rejects.forEach(r => items.push(`❌ REJECTED - ${escapeDashHtml(r.name)}: "${escapeDashHtml(r.reason)}"`));
 
                     itemCount = items.length;
                     shameText = items.join(" &nbsp;&nbsp;&nbsp;&nbsp;✦&nbsp;&nbsp;&nbsp;&nbsp; ");
@@ -718,7 +743,7 @@
                     container.innerHTML += `
                         <div class="flex flex-col gap-4">
                             <div class="flex justify-between items-end px-2">
-                                <span class="text-5xl font-bold text-gray-100">${keg.name}</span>
+                                <span class="text-5xl font-bold text-gray-100">${escapeDashHtml(keg.name)}</span>
                                 <span class="text-4xl font-black text-gray-300">${keg.current} Pours Left</span>
                             </div>
                             <div class="w-full h-16 bg-gray-900 rounded-full overflow-hidden border-[4px] border-gray-700 shadow-inner relative flex items-center justify-center">

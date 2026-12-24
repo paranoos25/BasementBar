@@ -63,37 +63,6 @@
             inset: 0;
             pointer-events: none;
             overflow: hidden;
-            z-index: 90;
-        }
-        body.theme-christmas #phone-snow-container {
-            display: block;
-        }
-        .phone-snowflake {
-            position: absolute;
-            top: -5%;
-            color: #ffffff;
-            user-select: none;
-            pointer-events: none;
-            will-change: transform;
-            animation-name: phoneSnowfall, phoneSnowsway;
-            animation-timing-function: linear, ease-in-out;
-            animation-iteration-count: infinite, infinite;
-        }
-        @keyframes phoneSnowfall {
-            0% { top: -5%; }
-            100% { top: 105%; }
-        }
-        @keyframes phoneSnowsway {
-            0%, 100% { transform: translateX(0px) rotate(0deg); }
-            50% { transform: translateX(20px) rotate(180deg); }
-        }
-
-        #phone-snow-container {
-            display: none;
-            position: fixed;
-            inset: 0;
-            pointer-events: none;
-            overflow: hidden;
             z-index: 999;
         }
         body.theme-christmas #phone-snow-container {
@@ -118,21 +87,9 @@
             0%, 100% { transform: translateX(0px) rotate(0deg); }
             50% { transform: translateX(20px) rotate(180deg); }
         }
-
-        @keyframes phoneSnowfall {
-            0% { top: -5%; }
-            100% { top: 105%; }
-        }
-        @keyframes phoneSnowsway {
-            0% { transform: translateX(-15px); }
-            100% { transform: translateX(15px); }
-        }
     </style>
 </head>
 <body class="text-white p-4 font-sans antialiased bg-gray-900 transition-colors duration-1000 min-h-screen relative">
-    
-    
-
     <!-- Passcode Overlay -->
     <div id="passcode-overlay" class="fixed inset-0 bg-gray-900 z-[100] flex flex-col items-center justify-center hidden">
         <h1 class="text-4xl font-black text-blue-400 mb-6 uppercase tracking-widest text-center px-4">Basement Bar VIP</h1>
@@ -147,7 +104,12 @@
     <div class="hidden bg-gradient-to-b to-gray-900 from-gray-900 from-blue-900 from-yellow-900 from-orange-900 from-red-900"></div>
 
     <div class="max-w-md mx-auto mt-6 pb-12">
-        <h1 id="greeting" class="text-3xl font-bold text-center mb-6 text-blue-400 themed-text-1"></h1>
+        <h1 id="greeting" class="text-3xl font-bold text-center mb-4 text-blue-400 themed-text-1"></h1>
+
+        <div id="bar-closed-banner" class="hidden mb-5 mx-2 bg-red-950/85 border-2 border-red-500/80 rounded-2xl px-4 py-3 text-center shadow-lg">
+            <div class="text-base font-black uppercase tracking-wider text-red-300">🔴 Bar is Currently Closed</div>
+            <p class="text-xs text-red-200/80 mt-0.5">Feel free to browse the menu — ordering will reopen when the bartender opens the bar.</p>
+        </div>
 
         <div class="flex flex-col gap-4 mb-5 px-2">
             <input type="text" id="search-input" oninput="renderMenu()" placeholder="Search drinks, categories, or flavors..." class="w-full bg-gray-800 text-white text-base rounded-xl px-4 py-3 border border-gray-600 focus:outline-none focus:border-blue-500 shadow-md placeholder-gray-400">
@@ -184,8 +146,19 @@
         let menuData = [];
         let specialsTitle = "🎄 Ugly Sweater Party Specials";
         let currentTeam = 'none';
+        let barStatus = 'open';
         let openSections = { 'Specials': true, 'Draft': true };
         let allExpanded = false;
+
+        function escapeHtml(str) {
+            if (str === null || str === undefined) return '';
+            return String(str)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
 
         let deviceId = localStorage.getItem('bar_device_id');
         if (!deviceId) {
@@ -193,30 +166,35 @@
             localStorage.setItem('bar_device_id', deviceId);
         }
 
-        let guestName = localStorage.getItem('bar_guest_name');
-        if (!guestName) {
-            guestName = prompt("Welcome to the Basement Bar! What's your name?");
-            if (!guestName || guestName.trim() === "") guestName = "Thirsty Guest";
-            localStorage.setItem('bar_guest_name', guestName);
+        let guestName = localStorage.getItem('bar_guest_name') || '';
+
+        function ensureGuestName() {
+            if (!guestName || guestName.trim() === "") {
+                let entered = prompt("Welcome to the Basement Bar! What's your name?");
+                guestName = (entered && entered.trim() !== "") ? entered.trim() : "Thirsty Guest";
+                localStorage.setItem('bar_guest_name', guestName);
+            }
+            updateGreeting();
         }
 
         function updateGreeting() {
             let icons = (currentTeam === 'christmas') ? '🎄🎅' : (currentTeam === 'bluejays') ? '⚾🧢' : '🏈🏒';
-            document.getElementById('greeting').innerHTML = `${icons} What are you having, <span class="border-b-2 border-dashed border-gray-400 cursor-pointer hover:text-white transition" onclick="editMyName()" title="Tap to change your name">${guestName}</span>?`;
+            let displayName = escapeHtml(guestName || 'Guest');
+            document.getElementById('greeting').innerHTML = `${icons} What are you having, <span class="border-b-2 border-dashed border-gray-400 cursor-pointer hover:text-white transition" onclick="editMyName()" title="Tap to change your name">${displayName}</span>?`;
         }
         updateGreeting();
 
         function editMyName() {
             let newName = prompt("Enter your new name:", guestName);
-            if (newName && newName.trim() !== "" && newName !== guestName) {
+            if (newName && newName.trim() !== "" && newName.trim() !== guestName) {
                 guestName = newName.trim();
                 localStorage.setItem('bar_guest_name', guestName);
                 updateGreeting();
-                fetch(`/api/guest/${deviceId}/name`, {
+                fetch(`/api/guest/${encodeURIComponent(deviceId)}/name`, {
                     method: 'PUT',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ new_name: guestName })
-                }).catch(e => console.log("Name update will sync on next order"));
+                }).catch(() => {});
             }
         }
 
@@ -238,6 +216,13 @@
             renderMenu();
         }
 
+        function onMenuUnlocked() {
+            document.getElementById('passcode-overlay').classList.add('hidden');
+            ensureGuestName();
+            loadMenu();
+            loadMyHistory();
+        }
+
         function checkCodeAccess() {
             let savedCode = localStorage.getItem('bar_access_code') || '';
             fetch('/api/verify_code', {
@@ -248,13 +233,10 @@
                 if (!data.valid) {
                     document.getElementById('passcode-overlay').classList.remove('hidden');
                 } else {
-                    document.getElementById('passcode-overlay').classList.add('hidden');
-                    loadMenu();
-                    loadMyHistory();
+                    onMenuUnlocked();
                 }
             }).catch(() => {
-                loadMenu();
-                loadMyHistory();
+                onMenuUnlocked();
             });
         }
 
@@ -268,38 +250,41 @@
                 if (data.valid) {
                     localStorage.setItem('bar_access_code', code);
                     document.getElementById('code-error').classList.add('hidden');
-                    document.getElementById('passcode-overlay').classList.add('hidden');
-                    loadMenu();
-                    loadMyHistory();
+                    onMenuUnlocked();
                 } else {
                     document.getElementById('code-error').classList.remove('hidden');
                 }
             });
         }
 
+        function updateBarClosedBanner() {
+            const banner = document.getElementById('bar-closed-banner');
+            if (!banner) return;
+            if (barStatus === 'closed') {
+                banner.classList.remove('hidden');
+            } else {
+                banner.classList.add('hidden');
+            }
+        }
+
         function fetchCurrentEvent() {
-            fetch('/api/settings/theme').then(r => r.json()).then(tData => {
-                if (tData.theme && tData.theme !== 'auto') {
-                    if (tData.theme !== currentTeam) {
-                        currentTeam = tData.theme;
-                        applyTheme(currentTeam);
-                    }
-                    return;
+            fetch('/api/event/current').then(r => r.json()).then(data => {
+                if (data.team && data.team !== currentTeam) {
+                    currentTeam = data.team;
+                    applyTheme(currentTeam);
                 }
-                fetch('/api/event/current').then(r => r.json()).then(data => {
-                    if (data.team && data.team !== currentTeam) {
-                        currentTeam = data.team;
-                        applyTheme(currentTeam);
-                    }
-                }).catch(() => {});
-            }).catch(() => {
-                fetch('/api/event/current').then(r => r.json()).then(data => {
-                    if (data.team && data.team !== currentTeam) {
-                        currentTeam = data.team;
-                        applyTheme(currentTeam);
-                    }
-                }).catch(() => {});
-            });
+            }).catch(() => {});
+
+            fetch('/api/settings/status').then(r => r.json()).then(data => {
+                const nextStatus = data.bar_status || 'open';
+                if (nextStatus !== barStatus) {
+                    barStatus = nextStatus;
+                    updateBarClosedBanner();
+                    renderMenu();
+                } else {
+                    updateBarClosedBanner();
+                }
+            }).catch(() => {});
         }
         setInterval(fetchCurrentEvent, 5000);
         fetchCurrentEvent();
@@ -426,6 +411,7 @@
             let isPctTracked = (drink.container === 'Liquor' || drink.category === 'Wine' || drink.category === 'Liquor' || drink.category === 'Shot');
             let hasPours = (drink.current_pours !== null && drink.current_pours !== undefined);
             let isSoldOut = hasPours && drink.current_pours === 0;
+            let isClosed = (barStatus === 'closed');
 
             let containerBadge = '';
             if (drink.container || isPctTracked || hasPours) {
@@ -448,7 +434,7 @@
                 } else if (hasPours) {
                     countText = isSoldOut ? ' - SOLD OUT' : ` - ${drink.current_pours} Left`;
                 }
-                containerBadge = `<span class="inline-block mt-1 ml-2 text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-600">${icon}${label}${countText}</span>`;
+                containerBadge = `<span class="inline-block mt-1 ml-2 text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-600">${icon}${escapeHtml(label)}${countText}</span>`;
             }
 
             if (isSoldOut) {
@@ -458,31 +444,38 @@
             }
 
             let details = [];
-            if (drink.abv) details.push(`💧 ${drink.abv}`);
-            if (drink.calories) details.push(`🔥 ${drink.calories} cal`);
+            if (drink.abv) details.push(`💧 ${escapeHtml(drink.abv)}`);
+            if (drink.calories) details.push(`🔥 ${escapeHtml(drink.calories)} cal`);
             let detailsHtml = details.length > 0 ? `<div class="text-xs text-gray-300 mt-2 space-x-3 font-semibold"><span>${details.join('</span><span>')}</span></div>` : '';
-            let notesHtml = drink.notes ? `<p class="text-xs text-gray-300 mt-1 italic leading-tight">${drink.notes}</p>` : '';
+            let notesHtml = drink.notes ? `<p class="text-xs text-gray-300 mt-1 italic leading-tight">${escapeHtml(drink.notes)}</p>` : '';
 
-            let safeItemName = drink.item_name.replace(/'/g, "\\'").replace(/"/g, '&quot;');
             let noteSuffix = isSpecialSection ? `spec-${drink.id}` : `${drink.id}`;
-            let orderBtnHtml = isSoldOut
-                ? `<button disabled class="bg-gray-700 text-gray-500 px-4 py-2 rounded-lg font-semibold cursor-not-allowed shrink-0 self-center border border-gray-600">Sold Out</button>`
-                : `<button onclick="placeOrder(${drink.id}, '${safeItemName}', '${noteSuffix}')" class="bg-blue-600 hover:bg-blue-500 text-white px-4 py-2 rounded-lg font-semibold transition active:scale-95 shrink-0 self-center shadow">Order</button>`;
+            let orderBtnHtml = '';
+            if (isSoldOut) {
+                orderBtnHtml = `<button disabled class="bg-gray-700 text-gray-500 px-4 py-2 rounded-lg font-semibold cursor-not-allowed shrink-0 self-center border border-gray-600">Sold Out</button>`;
+            } else if (isClosed) {
+                orderBtnHtml = `<button disabled class="bg-gray-800 text-gray-500 px-4 py-2 rounded-lg font-semibold cursor-not-allowed shrink-0 self-center border border-gray-700">Closed</button>`;
+            } else {
+                orderBtnHtml = `<button onclick="placeOrder(${drink.id}, '${noteSuffix}')" class="bg-blue-600 hover:bg-blue-500 text-white px-4 py-2 rounded-lg font-semibold transition active:scale-95 shrink-0 self-center shadow">Order</button>`;
+            }
 
-            return `
-                <div class="${bgClass} p-4 rounded-xl shadow-lg flex justify-between items-center border ${borderClass}">
-                    <div class="flex-1 pr-4">
-                        <h2 class="text-lg font-bold ${textClass}">${isSpecialSection ? '⭐ ' : ''}${drink.item_name}</h2>
-                        <span class="inline-block mt-1 text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full ${badgeClass}">${drink.category}</span>
-                        ${containerBadge}
-                        ${detailsHtml}
-                        ${notesHtml}
+            let noteBoxHtml = (!isSoldOut && !isClosed) ? `
                         <div class="mt-2">
                             <button onclick="document.getElementById('note-container-${noteSuffix}').classList.toggle('hidden')" class="text-[11px] text-gray-400 hover:text-white underline outline-none">Add note for bartender...</button>
                             <div id="note-container-${noteSuffix}" class="hidden mt-1">
                                 <input type="text" id="note-input-${noteSuffix}" placeholder="e.g. Extra lime, light ice..." class="bg-gray-800/80 text-white text-xs rounded px-2 py-1.5 w-full border border-gray-600 focus:outline-none focus:border-blue-500">
                             </div>
-                        </div>
+                        </div>` : '';
+
+            return `
+                <div class="${bgClass} p-4 rounded-xl shadow-lg flex justify-between items-center border ${borderClass}">
+                    <div class="flex-1 pr-4">
+                        <h2 class="text-lg font-bold ${textClass}">${isSpecialSection ? '⭐ ' : ''}${escapeHtml(drink.item_name)}</h2>
+                        <span class="inline-block mt-1 text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full ${badgeClass}">${escapeHtml(drink.category)}</span>
+                        ${containerBadge}
+                        ${detailsHtml}
+                        ${notesHtml}
+                        ${noteBoxHtml}
                     </div>
                     ${orderBtnHtml}
                 </div>
@@ -541,10 +534,10 @@
             });
 
             const menuList = document.getElementById('menu-list');
-            menuList.innerHTML = '';
+            let html = '';
 
             if (sortedData.length === 0) {
-                menuList.innerHTML = '<p class="text-gray-500 italic text-center py-4">No drinks match your search.</p>';
+                html = '<p class="text-gray-500 italic text-center py-4">No drinks match your search.</p>';
             } else {
                 const sectionDefs = [
                     { key: 'Specials', title: specialsTitle, icon: '🌟', border: 'border-yellow-500/80 shadow-[0_0_15px_rgba(234,179,8,0.2)]', bgHeader: 'bg-gradient-to-r from-yellow-900/50 via-red-900/40 to-emerald-900/50 hover:from-yellow-900/70', textHeader: 'text-yellow-300', badge: 'bg-yellow-700 text-yellow-100' },
@@ -587,12 +580,12 @@
                     let hiddenClass = isOpen ? '' : 'hidden';
                     let rotateClass = isOpen ? 'rotate-180' : '';
 
-                    menuList.innerHTML += `
+                    html += `
                         <div class="bg-gray-800 rounded-xl shadow-lg border ${sec.border} overflow-hidden themed-panel">
                             <button onclick="toggleSection('${sec.key}')" class="w-full flex justify-between items-center p-4 ${sec.bgHeader} transition">
                                 <div class="flex items-center gap-3">
                                     <span class="text-2xl">${sec.icon}</span>
-                                    <h2 class="text-lg font-bold ${sec.textHeader}">${sec.title}</h2>
+                                    <h2 class="text-lg font-bold ${sec.textHeader}">${escapeHtml(sec.title)}</h2>
                                     <span class="${sec.badge} text-xs px-2.5 py-0.5 rounded-full font-bold">${items.length}</span>
                                 </div>
                                 <svg id="sec-chevron-${sec.key}" class="w-6 h-6 ${sec.textHeader} transition-transform duration-300 ${rotateClass}" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -607,16 +600,19 @@
                 });
             }
 
-            menuList.innerHTML += `
+            let isClosed = (barStatus === 'closed');
+            let customToggleBtn = isClosed
+                ? `<button disabled class="bg-gray-800 text-gray-500 px-4 py-2 rounded-lg font-semibold cursor-not-allowed shrink-0 border border-gray-700">Closed</button>`
+                : `<button onclick="document.getElementById('custom-form').classList.toggle('hidden')" class="bg-gray-600 hover:bg-gray-500 text-white px-4 py-2 rounded-lg font-semibold transition active:scale-95 shrink-0 border border-gray-500">Custom</button>`;
+
+            html += `
                 <div class="bg-gray-800 p-4 rounded-xl shadow-lg border border-gray-600 border-dashed mt-6 themed-panel">
                     <div class="flex justify-between items-center">
                         <div>
                             <h2 class="text-lg font-bold text-gray-300">Something else?</h2>
                             <span class="text-xs text-gray-400 uppercase tracking-wider">Custom Entry</span>
                         </div>
-                        <button onclick="document.getElementById('custom-form').classList.toggle('hidden')" class="bg-gray-600 hover:bg-gray-500 text-white px-4 py-2 rounded-lg font-semibold transition active:scale-95 shrink-0 border border-gray-500">
-                            Custom
-                        </button>
+                        ${customToggleBtn}
                     </div>
                     <div id="custom-form" class="hidden mt-4 pt-4 border-t border-gray-700 flex flex-col gap-3">
                         <input type="text" id="custom-name" placeholder="Drink Name (Required)" class="bg-gray-800 text-white text-sm rounded px-3 py-2 border border-gray-600 focus:outline-none w-full">
@@ -625,10 +621,11 @@
                             <input type="text" id="custom-cal" placeholder="Calories" class="bg-gray-800 text-white text-sm rounded px-3 py-2 border border-gray-600 focus:outline-none w-1/2">
                         </div>
                         <input type="text" id="custom-note" placeholder="Note for bartender (Optional)" class="bg-gray-800 text-white text-sm rounded px-3 py-2 border border-gray-600 focus:outline-none w-full">
-                        <button onclick="submitCustomOrder()" class="bg-blue-600 hover:bg-blue-500 text-white px-4 py-2 rounded-lg font-bold transition active:scale-95 mt-1 w-full shadow-lg">Send Custom Order</button>
+                        <button onclick="submitCustomOrder()" ${isClosed ? 'disabled' : ''} class="${isClosed ? 'bg-gray-700 text-gray-500 cursor-not-allowed' : 'bg-blue-600 hover:bg-blue-500 text-white active:scale-95'} px-4 py-2 rounded-lg font-bold transition mt-1 w-full shadow-lg">Send Custom Order</button>
                     </div>
                 </div>
             `;
+            menuList.innerHTML = html;
         }
 
         function updateBackgroundGradient(count) {
@@ -651,8 +648,8 @@
 
         function loadMyHistory() {
             let dateFilter = document.getElementById('history-date').value;
-            let url = `/api/guest/${deviceId}/history?guest_name=${encodeURIComponent(guestName)}`;
-            if (dateFilter) url += `&date=${dateFilter}`;
+            let url = `/api/guest/${encodeURIComponent(deviceId)}/history`;
+            if (dateFilter) url += `?date=${encodeURIComponent(dateFilter)}`;
 
             fetch(url).then(res => res.json()).then(data => {
                 if (data.status === "deleted") {
@@ -670,8 +667,6 @@
                 }
 
                 const list = document.getElementById('my-history-list');
-                list.innerHTML = '';
-
                 drinkCount = data.today_count || 0;
                 updateBackgroundGradient(drinkCount);
 
@@ -680,23 +675,23 @@
                     return;
                 }
 
-                data.history.forEach(order => {
+                list.innerHTML = data.history.map(order => {
                     let statusTag = '';
                     let textStyle = 'text-gray-200';
 
                     if (order.status === 'rejected') {
                         textStyle = 'text-gray-500 line-through';
-                        let reason = order.reject_reason ? ` - ${order.reject_reason}` : '';
+                        let reason = order.reject_reason ? ` - ${escapeHtml(order.reject_reason)}` : '';
                         statusTag = `<span class="text-red-400 text-xs font-bold ml-2">(Rejected${reason})</span>`;
                     }
 
-                    list.innerHTML += `
+                    return `
                         <div class="flex justify-between items-center border-b border-gray-700/50 py-2 last:border-0">
-                            <span class="${textStyle}">${order.item_name} ${statusTag}</span>
-                            <span class="text-xs text-gray-400">${order.time}</span>
+                            <span class="${textStyle}">${escapeHtml(order.item_name)} ${statusTag}</span>
+                            <span class="text-xs text-gray-400">${escapeHtml(order.time)}</span>
                         </div>
                     `;
-                });
+                }).join('');
             }).catch(() => {});
         }
 
@@ -710,12 +705,8 @@
         function processResponse(resData, itemName) {
             if (resData.status === "error") {
                 alert(`🚫 ${resData.message}`);
-                if (resData.message.includes("Invalid access code")) {
-            
-        
-
-        
-        checkCodeAccess();
+                if (resData.message && resData.message.includes("Invalid access code")) {
+                    checkCodeAccess();
                 }
             } else {
                 localStorage.setItem('bar_has_ordered', 'true');
@@ -735,8 +726,15 @@
             }
         }
 
-        function placeOrder(menuId, itemName, noteSuffix = null) {
+        function placeOrder(menuId, noteSuffix = null) {
+            if (barStatus === 'closed') {
+                alert("🔴 The bar is currently closed.");
+                return;
+            }
             if (!verifyWaterCheck()) return;
+
+            const drinkObj = menuData.find(d => d.id === menuId);
+            const itemName = drinkObj ? drinkObj.item_name : 'drink';
 
             let lookupId = noteSuffix || menuId;
             let noteInput = document.getElementById('note-input-' + lookupId);
@@ -751,6 +749,10 @@
         }
 
         function submitCustomOrder() {
+            if (barStatus === 'closed') {
+                alert("🔴 The bar is currently closed.");
+                return;
+            }
             if (!verifyWaterCheck()) return;
 
             const nameInput = document.getElementById('custom-name').value.trim();
