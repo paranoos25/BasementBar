@@ -827,6 +827,26 @@
             return curve;
         }
 
+        function getArenaReverb(ctx) {
+            if (ctx._arenaReverbBuffer) return ctx._arenaReverbBuffer;
+            const duration = 0.75;
+            const len = Math.floor(ctx.sampleRate * duration);
+            const buf = ctx.createBuffer(2, len, ctx.sampleRate);
+            for (let ch = 0; ch < 2; ch++) {
+                const data = buf.getChannelData(ch);
+                let prev = 0;
+                for (let i = 0; i < len; i++) {
+                    const decay = Math.pow(1 - i / len, 2.8);
+                    // Gentle one-pole lowpass so arena echo sounds warm, not hissy
+                    const white = Math.random() * 2 - 1;
+                    prev = prev * 0.72 + white * 0.28;
+                    data[i] = prev * decay;
+                }
+            }
+            ctx._arenaReverbBuffer = buf;
+            return buf;
+        }
+
         function playNotification(overrideSound = null, forcePreview = false) {
             if ((!isSoundOn && !forcePreview) || !audioCtx) return;
             try {
@@ -909,13 +929,14 @@
                 }
                 else if (soundType === 'buzzer') {
                     // Authentic hockey / basketball arena scoreboard buzzer:
-                    // Steady 120Hz AC electromechanical rattle, zero pitch droop, crisp gate shutoff
-                    const dur = 0.80;
+                    // Full 1.75s blast, steady 120Hz AC rattle, crisp switch release + natural arena room echo
+                    const holdEnd = 1.72;
+                    const dur = 1.80;
                     const env = audioCtx.createGain();
                     env.gain.setValueAtTime(0.0001, t);
-                    env.gain.linearRampToValueAtTime(0.55, t + 0.012);
-                    env.gain.setValueAtTime(0.55, t + dur - 0.03);
-                    env.gain.linearRampToValueAtTime(0.0001, t + dur);
+                    env.gain.linearRampToValueAtTime(0.55, t + 0.015);
+                    env.gain.setValueAtTime(0.55, t + holdEnd);
+                    env.gain.exponentialRampToValueAtTime(0.0001, t + dur);
 
                     // 60Hz mechanical diaphragm flutter (AM)
                     const flutterGain = audioCtx.createGain();
@@ -943,11 +964,20 @@
                     lp.frequency.setValueAtTime(1750, t);
                     lp.Q.setValueAtTime(1.2, t);
 
+                    // Natural arena hall echo so the horn rings out realistically instead of chopping off dry
+                    const conv = audioCtx.createConvolver();
+                    conv.buffer = getArenaReverb(audioCtx);
+                    const wetGain = audioCtx.createGain();
+                    wetGain.gain.setValueAtTime(0.32, t);
+
                     shaper.connect(hornPeak);
                     hornPeak.connect(lp);
                     lp.connect(flutterGain);
                     flutterGain.connect(env);
                     env.connect(master);
+                    env.connect(conv);
+                    conv.connect(wetGain);
+                    wetGain.connect(master);
 
                     // Steady detuned buzzer stack (no downward pitch bend!)
                     const voices = [
@@ -966,11 +996,11 @@
                         osc.connect(g);
                         g.connect(shaper);
                         osc.start(t);
-                        osc.stop(t + dur + 0.02);
+                        osc.stop(t + dur + 0.05);
                     });
 
                     lfo.start(t);
-                    lfo.stop(t + dur + 0.02);
+                    lfo.stop(t + dur + 0.05);
                 }
                 else if (soundType === 'charge') {
                     // Articulated ballpark/arena organ "CHARGE!" fanfare
@@ -1010,13 +1040,14 @@
                 }
                 else if (soundType === 'train') {
                     // Authentic Nathan AirChime K5LA locomotive / NHL goal horn:
-                    // 5-chime brass chord (D#3, F#3, G#3, B3, D#4) with air-pressure scoop & crisp valve shutoff
-                    const dur = 1.05;
+                    // Full 2.2s blast + smooth air-valve release + warm stadium/open-air echo
+                    const holdEnd = 2.15;
+                    const dur = 2.40;
                     const env = audioCtx.createGain();
                     env.gain.setValueAtTime(0.0001, t);
-                    env.gain.linearRampToValueAtTime(0.58, t + 0.045);
-                    env.gain.setValueAtTime(0.58, t + dur - 0.065);
-                    env.gain.linearRampToValueAtTime(0.0001, t + dur);
+                    env.gain.linearRampToValueAtTime(0.58, t + 0.055);
+                    env.gain.setValueAtTime(0.58, t + holdEnd);
+                    env.gain.exponentialRampToValueAtTime(0.0001, t + dur);
 
                     // Warm brass horn resonance & drive
                     const shaper = audioCtx.createWaveShaper();
@@ -1033,10 +1064,19 @@
                     hornLP.frequency.setValueAtTime(1250, t);
                     hornLP.Q.setValueAtTime(1.5, t);
 
+                    // Natural stadium/outdoor echo tail after the air valve closes
+                    const conv = audioCtx.createConvolver();
+                    conv.buffer = getArenaReverb(audioCtx);
+                    const wetGain = audioCtx.createGain();
+                    wetGain.gain.setValueAtTime(0.35, t);
+
                     shaper.connect(bodyPeak);
                     bodyPeak.connect(hornLP);
                     hornLP.connect(env);
                     env.connect(master);
+                    env.connect(conv);
+                    conv.connect(wetGain);
+                    wetGain.connect(master);
 
                     // 5-chime K5LA chord with subtle brass detuning for realistic air-chime roar
                     const chimes = [
@@ -1054,12 +1094,12 @@
                         osc.type = 'sawtooth';
                         // Quick compressed-air scoop-up as valve opens, then rock-solid pitch
                         osc.frequency.setValueAtTime(freq * 0.965, t);
-                        osc.frequency.exponentialRampToValueAtTime(freq, t + 0.04);
+                        osc.frequency.exponentialRampToValueAtTime(freq, t + 0.045);
                         g.gain.setValueAtTime(level, t);
                         osc.connect(g);
                         g.connect(shaper);
                         osc.start(t);
-                        osc.stop(t + dur + 0.02);
+                        osc.stop(t + dur + 0.05);
                     });
 
                     // Subtle compressed-air rush layer gated cleanly with the horn
@@ -1081,7 +1121,7 @@
                     airBP.connect(airGain);
                     airGain.connect(env);
                     airNoise.start(t);
-                    airNoise.stop(t + dur + 0.01);
+                    airNoise.stop(t + dur + 0.02);
                 }
                 else if (soundType === 'jingle') {
                     // Helper to play a glockenspiel bell note
