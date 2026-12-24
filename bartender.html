@@ -214,7 +214,7 @@
                 <div class="flex flex-wrap items-center gap-2 justify-end">
                     <input type="text" id="admin-menu-search" oninput="renderMenuAdmin()" placeholder="Search drinks or notes..." class="bg-gray-900 text-white px-3 py-2 rounded-xl text-sm border border-gray-600 focus:outline-none focus:border-blue-500 w-44 sm:w-52">
                     <select id="admin-cat-filter" onchange="renderMenuAdmin()" class="bg-gray-900 text-white px-3 py-2 rounded-xl text-sm border border-gray-600 font-bold focus:outline-none focus:border-blue-500 cursor-pointer">
-                        <option value="ALL">All Categories</option>
+                        <option value="ALL">All Active Drinks</option>
                         <option value="SPECIALS">⭐ Featured Specials</option>
                         <option value="Draft">🍺 On Tap (Drafts)</option>
                         <option value="Beer">🥫 Beer</option>
@@ -223,7 +223,9 @@
                         <option value="Cocktail">🍸 Cocktail</option>
                         <option value="Wine">🍷 Wine</option>
                         <option value="Liquor">🥃 Liquor & Shots</option>
+                        <option value="ARCHIVED" id="admin-cat-archived-opt">📦 Archived (0)</option>
                     </select>
+                    <button id="toggle-archived-btn" onclick="toggleArchivedFilter()" class="bg-gray-900 hover:bg-gray-800 text-gray-300 px-3 py-2 rounded-xl text-sm font-bold border border-gray-600 transition whitespace-nowrap" title="View archived / off-menu drinks">📦 Archived (0)</button>
                     <select id="admin-sort-selector" onchange="renderMenuAdmin()" class="bg-gray-900 text-white px-3 py-2 rounded-xl text-sm border border-gray-600 font-bold focus:outline-none focus:border-blue-500 cursor-pointer">
                         <option value="default">Sort: Default</option>
                         <option value="name_asc">Sort: Name (A-Z)</option>
@@ -1434,11 +1436,71 @@
             }).then(() => loadMenuAdmin());
         }
 
+        function toggleArchivedFilter() {
+            const sel = document.getElementById('admin-cat-filter');
+            if (!sel) return;
+            sel.value = (sel.value === 'ARCHIVED') ? 'ALL' : 'ARCHIVED';
+            renderMenuAdmin();
+        }
+
+        function archiveMenuItemById(itemId) {
+            const item = adminMenuCache.find(m => m.id === itemId);
+            if (!item) return;
+            if (item.container === 'Draft') {
+                if (!confirm(`Tip: If this keg kicked, use "🔄 Swap Keg" instead to log it in the Keg Graveyard.\n\nArchive "${item.item_name}" off the menu anyway?`)) {
+                    return;
+                }
+            }
+            fetch(`/api/menu/${itemId}/archive`, { method: 'POST' })
+                .then(() => loadMenuAdmin());
+        }
+
+        function restoreMenuItemById(itemId) {
+            const item = adminMenuCache.find(m => m.id === itemId);
+            if (!item) return;
+
+            let payload = {};
+            const hasStock = (item.current_pours !== null && item.current_pours !== undefined) || (item.max_pours !== null && item.max_pours !== undefined && item.max_pours > 0);
+            if (hasStock) {
+                const defaultStock = (item.max_pours && item.max_pours > 0) ? item.max_pours : (item.current_pours || 0);
+                const input = prompt(
+                    `Restore "${item.item_name}" back onto the live menu!\n\nHow many are in stock now? (Press OK for ${defaultStock}, or enter a new count):`,
+                    String(defaultStock)
+                );
+                if (input === null) return;
+                const trimmed = input.trim();
+                if (trimmed !== '') {
+                    const parsed = parseInt(trimmed, 10);
+                    if (isNaN(parsed) || parsed < 0) {
+                        alert("Please enter a valid whole number (0 or higher).");
+                        return;
+                    }
+                    payload.inventory = parsed;
+                }
+            }
+
+            fetch(`/api/menu/${itemId}/restore`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            }).then(() => loadMenuAdmin());
+        }
+
         function loadMenuAdmin() {
-            fetch('/menu').then(res => res.json()).then(data => {
+            fetch('/menu?include_archived=true').then(res => res.json()).then(data => {
                 adminMenuCache = data.menu || [];
+                const activeCount = adminMenuCache.filter(m => !m.is_archived).length;
+                const archivedCount = adminMenuCache.length - activeCount;
+
                 const countBadge = document.getElementById('nav-menu-count');
-                if (countBadge) countBadge.innerText = adminMenuCache.length;
+                if (countBadge) countBadge.innerText = activeCount;
+
+                const archOpt = document.getElementById('admin-cat-archived-opt');
+                if (archOpt) archOpt.text = `📦 Archived (${archivedCount})`;
+
+                const archBtn = document.getElementById('toggle-archived-btn');
+                if (archBtn) archBtn.innerText = `📦 Archived (${archivedCount})`;
+
                 renderMenuAdmin();
             });
         }
@@ -1448,16 +1510,28 @@
             const searchVal = (document.getElementById('admin-menu-search')?.value || '').toLowerCase();
             const catFilter = document.getElementById('admin-cat-filter')?.value || 'ALL';
             const sortType = document.getElementById('admin-sort-selector')?.value || 'default';
+            const viewingArchived = (catFilter === 'ARCHIVED');
+
+            const archBtn = document.getElementById('toggle-archived-btn');
+            if (archBtn) {
+                archBtn.className = viewingArchived
+                    ? 'bg-amber-600 hover:bg-amber-500 text-white px-3 py-2 rounded-xl text-sm font-bold border border-amber-400 transition whitespace-nowrap shadow'
+                    : 'bg-gray-900 hover:bg-gray-800 text-gray-300 px-3 py-2 rounded-xl text-sm font-bold border border-gray-600 transition whitespace-nowrap';
+            }
 
             menuList.innerHTML = '';
 
             let filtered = adminMenuCache.filter(item => {
+                let isArch = !!item.is_archived;
+                if (viewingArchived && !isArch) return false;
+                if (!viewingArchived && isArch) return false;
+
                 let matchesSearch = item.item_name.toLowerCase().includes(searchVal) ||
                                     item.category.toLowerCase().includes(searchVal) ||
                                     (item.notes && item.notes.toLowerCase().includes(searchVal));
                 if (!matchesSearch) return false;
 
-                if (catFilter === 'ALL') return true;
+                if (catFilter === 'ALL' || catFilter === 'ARCHIVED') return true;
                 if (catFilter === 'SPECIALS') return !!item.is_special;
                 if (catFilter === 'Draft') return item.container === 'Draft';
                 if (catFilter === 'Liquor') return item.category === 'Liquor' || item.category === 'Shot' || item.container === 'Liquor';
@@ -1528,11 +1602,14 @@
             });
 
             if (filtered.length === 0) {
-                menuList.innerHTML = '<div class="text-gray-500 italic col-span-full text-center py-10">No drinks match your filter.</div>';
+                menuList.innerHTML = viewingArchived
+                    ? '<div class="text-gray-400 italic col-span-full text-center py-10">No archived drinks yet. Click <span class="text-amber-300 font-bold not-italic">📦 Archive</span> on any empty or seasonal drink to take it off the menu while keeping all its details and stats.</div>'
+                    : '<div class="text-gray-500 italic col-span-full text-center py-10">No drinks match your filter.</div>';
                 return;
             }
 
             menuList.innerHTML = filtered.map(item => {
+                let isArchived = !!item.is_archived;
                 let details = [];
                 if (item.abv) details.push(`💧 ${escapeHtml(item.abv)}`);
                 if (item.calories) details.push(`🔥 ${escapeHtml(item.calories)} cal`);
@@ -1546,6 +1623,7 @@
                 let stepperHtml = '';
                 let isPctTracked = (item.container === 'Liquor' || item.category === 'Wine' || item.category === 'Liquor' || item.category === 'Shot');
                 let isTracked = (item.current_pours !== null && item.current_pours !== undefined) && (isPctTracked || item.container === 'Can' || item.container === 'Draft' || item.container === 'Bottle');
+                let isEmpty = isTracked && item.current_pours === 0;
 
                 if (isTracked) {
                     if (isPctTracked && item.max_pours > 0) {
@@ -1565,30 +1643,53 @@
                         }
                     }
 
-                    let atCap = (isPctTracked || item.container === 'Draft') && item.max_pours > 0 && item.current_pours >= item.max_pours;
-                    let plusDisabled = atCap ? 'opacity-40 cursor-not-allowed' : 'hover:bg-gray-700 active:scale-95';
-                    let minusDisabled = item.current_pours <= 0 ? 'opacity-40 cursor-not-allowed' : 'hover:bg-gray-700 active:scale-95';
+                    if (!isArchived) {
+                        let atCap = (isPctTracked || item.container === 'Draft') && item.max_pours > 0 && item.current_pours >= item.max_pours;
+                        let plusDisabled = atCap ? 'opacity-40 cursor-not-allowed' : 'hover:bg-gray-700 active:scale-95';
+                        let minusDisabled = item.current_pours <= 0 ? 'opacity-40 cursor-not-allowed' : 'hover:bg-gray-700 active:scale-95';
 
-                    stepperHtml = `
-                        <div class="flex items-center justify-between gap-2 mt-3 pt-2.5 border-t border-gray-700/60">
-                            <button onclick="adjustStock(${item.id}, -1)" ${item.current_pours <= 0 ? 'disabled' : ''} class="bg-gray-900 text-red-400 font-black text-xs px-3 py-1.5 rounded-lg border border-gray-700 transition ${minusDisabled}">-1</button>
-                            <div class="flex-1 px-1">
-                                ${progressBarHtml}
+                        stepperHtml = `
+                            <div class="flex items-center justify-between gap-2 mt-3 pt-2.5 border-t border-gray-700/60">
+                                <button onclick="adjustStock(${item.id}, -1)" ${item.current_pours <= 0 ? 'disabled' : ''} class="bg-gray-900 text-red-400 font-black text-xs px-3 py-1.5 rounded-lg border border-gray-700 transition ${minusDisabled}">-1</button>
+                                <div class="flex-1 px-1">
+                                    ${progressBarHtml}
+                                </div>
+                                <button onclick="adjustStock(${item.id}, 1)" ${atCap ? 'disabled' : ''} class="bg-gray-900 text-green-400 font-black text-xs px-3 py-1.5 rounded-lg border border-gray-700 transition ${plusDisabled}">+1</button>
                             </div>
-                            <button onclick="adjustStock(${item.id}, 1)" ${atCap ? 'disabled' : ''} class="bg-gray-900 text-green-400 font-black text-xs px-3 py-1.5 rounded-lg border border-gray-700 transition ${plusDisabled}">+1</button>
-                        </div>
-                    `;
+                        `;
+                    }
                 }
 
                 let isDraft = item.container === 'Draft';
-                let canReset = !isDraft && (item.container === 'Liquor' || item.category === 'Wine' || item.max_pours > 0);
+                let canReset = !isArchived && !isDraft && (item.container === 'Liquor' || item.category === 'Wine' || item.max_pours > 0);
                 let tappedBadge = (isDraft && item.tapped_at) ? `<span class="text-[10px] text-amber-300/90 bg-amber-950/50 border border-amber-800/60 px-2 py-0.5 rounded font-semibold">Tapped ${escapeHtml(item.tapped_at)}</span>` : '';
+                let archivedBadge = isArchived ? `<span class="text-[10px] text-amber-300 uppercase tracking-widest bg-amber-950/70 border border-amber-700/70 px-2 py-0.5 rounded font-bold">📦 Off Menu</span>` : '';
 
-                let cardBorder = item.is_special ? 'border-yellow-500/90 bg-gray-800/95 shadow-[0_0_12px_rgba(234,179,8,0.15)]' : 'border-gray-700/80 bg-gray-800 hover:border-gray-500';
+                let cardBorder = isArchived
+                    ? 'border-gray-600/80 bg-gray-900/70 opacity-90'
+                    : (item.is_special ? 'border-yellow-500/90 bg-gray-800/95 shadow-[0_0_12px_rgba(234,179,8,0.15)]' : 'border-gray-700/80 bg-gray-800 hover:border-gray-500');
                 let starBtnClass = item.is_special
                     ? 'bg-yellow-600/30 text-yellow-300 border-yellow-500 hover:bg-yellow-600/50'
                     : 'bg-gray-900 text-gray-400 border-gray-700 hover:text-yellow-300 hover:border-yellow-600';
                 let starLabel = item.is_special ? '⭐ Special' : '☆ Special';
+                let archiveBtnClass = (!isDraft && isEmpty)
+                    ? 'text-amber-300 hover:text-white hover:bg-amber-600 bg-amber-950/70 border-amber-600/80'
+                    : 'text-gray-300 hover:text-white hover:bg-amber-700 bg-gray-900 border-gray-700';
+
+                let actionsHtml = isArchived
+                    ? `
+                        <button onclick="restoreMenuItemById(${item.id})" class="text-emerald-300 hover:text-white hover:bg-emerald-600 text-xs font-bold px-2.5 py-1 bg-emerald-950/70 rounded-lg border border-emerald-600/80 transition" title="Put back onto the live menu">♻️ Restore</button>
+                        <button onclick="editMenuItemById(${item.id})" class="text-blue-400 hover:text-white hover:bg-blue-600 text-xs font-bold px-2 py-1 bg-gray-900 rounded-lg border border-gray-700 transition">Edit</button>
+                        <button onclick="removeMenuItem(${item.id})" class="text-red-400 hover:text-white hover:bg-red-600 text-xs font-bold px-2 py-1 bg-gray-900 rounded-lg border border-gray-700 transition">Del</button>
+                    `
+                    : `
+                        <button onclick="toggleSpecial(${item.id})" class="${starBtnClass} text-xs font-bold px-2 py-1 rounded-lg border transition" title="Toggle Bartender's Special">${starLabel}</button>
+                        ${isDraft ? `<button onclick="openSwapKegModal(${item.id})" class="text-amber-300 hover:text-white hover:bg-amber-600 text-xs font-bold px-2 py-1 bg-amber-950/70 rounded-lg border border-amber-600/70 transition" title="Archive old keg stats & tap a new keg">🔄 Swap Keg</button>` : ''}
+                        ${canReset ? `<button onclick="resetKegById(${item.id})" class="text-green-400 hover:text-white hover:bg-green-700 text-xs font-bold px-2 py-1 bg-gray-900 rounded-lg border border-gray-700 transition" title="Reset back to full max capacity">Reset</button>` : ''}
+                        <button onclick="archiveMenuItemById(${item.id})" class="${archiveBtnClass} text-xs font-bold px-2 py-1 rounded-lg border transition" title="Hide from guest menu & TV board while keeping stats and drink details">📦 Archive</button>
+                        <button onclick="editMenuItemById(${item.id})" class="text-blue-400 hover:text-white hover:bg-blue-600 text-xs font-bold px-2 py-1 bg-gray-900 rounded-lg border border-gray-700 transition">Edit</button>
+                        <button onclick="removeMenuItem(${item.id})" class="text-red-400 hover:text-white hover:bg-red-600 text-xs font-bold px-2 py-1 bg-gray-900 rounded-lg border border-gray-700 transition">Del</button>
+                    `;
 
                 return `
                     <div class="flex flex-col justify-between p-4 rounded-xl shadow border transition ${cardBorder}">
@@ -1596,14 +1697,11 @@
                             <div class="flex justify-between items-start gap-2">
                                 <h3 class="font-bold text-base text-gray-100 leading-snug">${escapeHtml(item.item_name)}</h3>
                                 <div class="flex gap-1 shrink-0 flex-wrap justify-end">
-                                    <button onclick="toggleSpecial(${item.id})" class="${starBtnClass} text-xs font-bold px-2 py-1 rounded-lg border transition" title="Toggle Bartender's Special">${starLabel}</button>
-                                    ${isDraft ? `<button onclick="openSwapKegModal(${item.id})" class="text-amber-300 hover:text-white hover:bg-amber-600 text-xs font-bold px-2 py-1 bg-amber-950/70 rounded-lg border border-amber-600/70 transition" title="Archive old keg stats & tap a new keg">🔄 Swap Keg</button>` : ''}
-                                    ${canReset ? `<button onclick="resetKegById(${item.id})" class="text-green-400 hover:text-white hover:bg-green-700 text-xs font-bold px-2 py-1 bg-gray-900 rounded-lg border border-gray-700 transition" title="Reset back to full max capacity">Reset</button>` : ''}
-                                    <button onclick="editMenuItemById(${item.id})" class="text-blue-400 hover:text-white hover:bg-blue-600 text-xs font-bold px-2 py-1 bg-gray-900 rounded-lg border border-gray-700 transition">Edit</button>
-                                    <button onclick="removeMenuItem(${item.id})" class="text-red-400 hover:text-white hover:bg-red-600 text-xs font-bold px-2 py-1 bg-gray-900 rounded-lg border border-gray-700 transition">Del</button>
+                                    ${actionsHtml}
                                 </div>
                             </div>
                             <div class="flex flex-wrap items-center gap-1.5 mt-2">
+                                ${archivedBadge}
                                 <span class="text-[10px] text-blue-300 uppercase tracking-widest bg-blue-950/60 border border-blue-800/60 px-2 py-0.5 rounded font-semibold">${escapeHtml(item.category)}</span>
                                 ${containerBadge}
                                 ${invBadge}

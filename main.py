@@ -177,6 +177,7 @@ def init_db():
         "ALTER TABLE menu ADD COLUMN current_pours INTEGER",
         "ALTER TABLE menu ADD COLUMN is_special INTEGER DEFAULT 0",
         "ALTER TABLE menu ADD COLUMN tapped_at DATETIME",
+        "ALTER TABLE menu ADD COLUMN is_archived INTEGER DEFAULT 0",
     ]
     for sql in migrations:
         try:
@@ -439,6 +440,12 @@ class MenuItemRequest(BaseModel):
     container: Optional[str] = None
     inventory: Optional[int] = None
     max_inventory: Optional[int] = None
+
+
+class RestoreMenuItemRequest(BaseModel):
+    inventory: Optional[int] = None
+    max_inventory: Optional[int] = None
+    reset_full: bool = False
 
 
 class RejectRequest(BaseModel):
@@ -830,13 +837,20 @@ def _compute_active_keg_stats(cursor, item_id: int, max_pours, current_pours, ta
 
 # --- Menu & Inventory Routes ---
 @app.get("/menu")
-def get_menu():
+def get_menu(include_archived: bool = False):
     conn = get_db()
     cursor = conn.cursor()
-    cursor.execute(
-        "SELECT id, item_name, category, abv, calories, notes, container, "
-        "current_pours, max_pours, is_special, tapped_at FROM menu"
-    )
+    if include_archived:
+        cursor.execute(
+            "SELECT id, item_name, category, abv, calories, notes, container, "
+            "current_pours, max_pours, is_special, tapped_at, COALESCE(is_archived, 0) FROM menu"
+        )
+    else:
+        cursor.execute(
+            "SELECT id, item_name, category, abv, calories, notes, container, "
+            "current_pours, max_pours, is_special, tapped_at, COALESCE(is_archived, 0) FROM menu "
+            "WHERE COALESCE(is_archived, 0) = 0"
+        )
     drinks = [
         {
             "id": row[0],
@@ -850,6 +864,7 @@ def get_menu():
             "max_pours": row[8],
             "is_special": bool(row[9]) if row[9] else False,
             "tapped_at": _utc_to_eastern_date_label(row[10]),
+            "is_archived": bool(row[11]),
         }
         for row in cursor.fetchall()
     ]
@@ -945,6 +960,56 @@ def delete_menu_item(item_id: int, user: str = Depends(verify_bartender)):
     conn.commit()
     conn.close()
     return {"message": "Menu item deleted"}
+
+
+@app.post("/api/menu/{item_id}/archive")
+def archive_menu_item(item_id: int, user: str = Depends(verify_bartender)):
+    conn = get_db()
+    cursor = conn.cursor()
+    cursor.execute("SELECT id FROM menu WHERE id = ?", (item_id,))
+    if not cursor.fetchone():
+        conn.close()
+        raise HTTPException(status_code=404, detail="Menu item not found")
+    cursor.execute("UPDATE menu SET is_archived = 1, is_special = 0 WHERE id = ?", (item_id,))
+    conn.commit()
+    conn.close()
+    return {"status": "success", "is_archived": True}
+
+
+@app.post("/api/menu/{item_id}/restore")
+def restore_menu_item(
+    item_id: int,
+    req: Optional[RestoreMenuItemRequest] = None,
+    user: str = Depends(verify_bartender),
+):
+    conn = get_db()
+    cursor = conn.cursor()
+    cursor.execute("SELECT current_pours, max_pours, container FROM menu WHERE id = ?", (item_id,))
+    row = cursor.fetchone()
+    if not row:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Menu item not found")
+
+    curr_p, max_p, container = row[0], row[1], row[2]
+    if req is not None:
+        if req.max_inventory is not None:
+            max_p = max(0, req.max_inventory)
+        if req.reset_full and max_p is not None:
+            curr_p = max_p
+        elif req.inventory is not None:
+            curr_p = max(0, req.inventory)
+            if max_p is None or (container in ("Can", "Bottle") and curr_p > max_p):
+                max_p = curr_p
+            elif max_p is not None and curr_p > max_p:
+                max_p = curr_p
+
+    cursor.execute(
+        "UPDATE menu SET is_archived = 0, current_pours = ?, max_pours = ? WHERE id = ?",
+        (curr_p, max_p, item_id),
+    )
+    conn.commit()
+    conn.close()
+    return {"status": "success", "is_archived": False, "current_pours": curr_p, "max_pours": max_p}
 
 
 @app.post("/api/menu/{item_id}/reset_keg")
@@ -1588,7 +1653,7 @@ def get_active_inventory():
     cursor = conn.cursor()
     cursor.execute(
         "SELECT item_name, max_pours, current_pours FROM menu "
-        "WHERE container = 'Draft' AND current_pours IS NOT NULL"
+        "WHERE container = 'Draft' AND current_pours IS NOT NULL AND COALESCE(is_archived, 0) = 0"
     )
     kegs = [
         {
@@ -1644,20 +1709,26 @@ def place_order(order: OrderRequest, request: Request):
             conn.close()
             return {"status": "error", "message": "Access denied. Your network has been permanently blocked."}
 
-    # Check if a menu item is already out of stock before placing order
+    # Check if a menu item is archived or already out of stock before placing order
     snap_name = None
     snap_abv = None
     snap_cal = None
     if order.menu_id is not None:
-        cursor.execute("SELECT item_name, current_pours, abv, calories FROM menu WHERE id = ?", (order.menu_id,))
+        cursor.execute(
+            "SELECT item_name, current_pours, abv, calories, COALESCE(is_archived, 0) FROM menu WHERE id = ?",
+            (order.menu_id,),
+        )
         m_row = cursor.fetchone()
         if not m_row:
             conn.close()
             return {"status": "error", "message": "That drink is no longer on the menu."}
+        if m_row[4]:
+            conn.close()
+            return {"status": "error", "message": f"Sorry, {m_row[0]} is currently off the menu!"}
         if m_row[1] is not None and m_row[1] <= 0:
             conn.close()
             return {"status": "error", "message": f"Sorry, {m_row[0]} just sold out!"}
-        snap_name, _, snap_abv, snap_cal = m_row
+        snap_name, _, snap_abv, snap_cal, _ = m_row
 
     # Match strictly by unique device_id so two guests with the same name never hijack each other's tabs
     cursor.execute("SELECT id, is_cut_off FROM guests WHERE device_id = ?", (clean_device,))
