@@ -8,7 +8,7 @@ import secrets
 import sqlite3
 import subprocess
 import time
-from typing import Optional
+from typing import List, Optional
 import urllib.request
 from zoneinfo import ZoneInfo
 
@@ -164,6 +164,8 @@ def init_db():
         "ALTER TABLE orders ADD COLUMN abv_snapshot TEXT",
         "ALTER TABLE orders ADD COLUMN calories_snapshot TEXT",
         "ALTER TABLE orders ADD COLUMN keg_history_id INTEGER",
+        "ALTER TABLE orders ADD COLUMN round_id TEXT",
+        "ALTER TABLE orders ADD COLUMN ordered_by_guest_id INTEGER",
         "ALTER TABLE guests ADD COLUMN is_cut_off INTEGER DEFAULT 0",
         "ALTER TABLE guests ADD COLUMN ip_address TEXT",
         "ALTER TABLE guests ADD COLUMN location TEXT",
@@ -202,6 +204,7 @@ def init_db():
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_orders_guest_id ON orders(guest_id)")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_orders_menu_id ON orders(menu_id)")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_orders_keg_history_id ON orders(keg_history_id)")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_orders_round_id ON orders(round_id)")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_guests_device_id ON guests(device_id)")
 
     # Migrate legacy .txt files into SQLite settings if present
@@ -429,6 +432,17 @@ class OrderRequest(BaseModel):
     order_note: Optional[str] = None
     custom_abv: Optional[str] = None
     custom_calories: Optional[str] = None
+    access_code: Optional[str] = None
+
+
+class RoundOrderRequest(BaseModel):
+    guest_name: str
+    device_id: str
+    menu_id: int
+    include_self: bool = True
+    guest_ids: List[int] = []
+    extra_count: int = 0
+    order_note: Optional[str] = None
     access_code: Optional[str] = None
 
 
@@ -1856,6 +1870,204 @@ def place_order(order: OrderRequest, request: Request):
     return {"status": "success", "message": "Combo order received!" if order.addon_menu_id is not None else "Order received!"}
 
 
+@app.get("/api/guests/roster")
+def get_guest_roster(device_id: Optional[str] = None):
+    """PII-free roster of active/recent non-cut-off guests for tagging friends in a Round of Shots."""
+    conn = get_db()
+    cursor = conn.cursor()
+    session_info = _get_session_info(cursor)
+    session_start_utc = session_info["effective_start_utc"]
+
+    cursor.execute(
+        """
+        SELECT g.id, g.name, g.device_id,
+               MAX(CASE WHEN o.status != 'rejected' AND o.timestamp >= ? THEN 1 ELSE 0 END) AS here_tonight,
+               MAX(o.timestamp) AS last_order_ts
+        FROM guests g
+        LEFT JOIN orders o ON o.guest_id = g.id
+        WHERE COALESCE(g.is_cut_off, 0) = 0
+        GROUP BY g.id
+        ORDER BY here_tonight DESC, last_order_ts DESC, g.name ASC
+        """,
+        (session_start_utc,),
+    )
+    rows = cursor.fetchall()
+    conn.close()
+
+    tonight = []
+    regulars = []
+    for gid, name, dev_id, here_flag, _ in rows:
+        if device_id and dev_id == device_id:
+            continue
+        entry = {"id": gid, "name": name}
+        if here_flag:
+            tonight.append(entry)
+        elif len(regulars) < 16:
+            regulars.append(entry)
+
+    tonight.sort(key=lambda x: (x["name"] or "").lower())
+    return {"tonight": tonight, "regulars": regulars}
+
+
+@app.post("/order/round")
+def place_round_order(req: RoundOrderRequest, request: Request):
+    clean_name = (req.guest_name or "").strip()
+    if not clean_name:
+        return {"status": "error", "message": "Please enter your name before ordering."}
+
+    clean_device = (req.device_id or "").strip()
+    if not clean_device:
+        return {"status": "error", "message": "Missing device identifier. Please refresh the page."}
+
+    clean_note = req.order_note.strip() if req.order_note else None
+    extra_count = max(0, int(req.extra_count or 0))
+    if extra_count > 12:
+        return {"status": "error", "message": "Max 12 shots per round!"}
+
+    conn = get_db()
+    cursor = conn.cursor()
+
+    ip = request.headers.get("cf-connecting-ip", request.client.host if request.client else "Local")
+    country = request.headers.get("cf-ipcountry", "Local")
+    ua = request.headers.get("user-agent", "Unknown Device")
+
+    if get_setting(cursor, "bar_status", "open") == "closed":
+        conn.close()
+        return {"status": "error", "message": "The bar is currently closed!"}
+
+    real_code = get_setting(cursor, "daily_code", "")
+    if real_code and (not req.access_code or req.access_code.strip().lower() != real_code.lower()):
+        conn.close()
+        return {"status": "error", "message": "Invalid access code. Please refresh the page."}
+
+    if ip not in ["Local", "127.0.0.1", "::1", "localhost"]:
+        cursor.execute("SELECT ip FROM banned_ips WHERE ip = ?", (ip,))
+        if cursor.fetchone():
+            conn.close()
+            return {"status": "error", "message": "Access denied. Your network has been permanently blocked."}
+
+    cursor.execute(
+        "SELECT item_name, current_pours, abv, calories, COALESCE(is_archived, 0) FROM menu WHERE id = ?",
+        (req.menu_id,),
+    )
+    m_row = cursor.fetchone()
+    if not m_row:
+        conn.close()
+        return {"status": "error", "message": "That drink is no longer on the menu."}
+    snap_name, current_pours, snap_abv, snap_cal, is_archived = m_row
+    if is_archived:
+        conn.close()
+        return {"status": "error", "message": f"Sorry, {snap_name} is currently off the menu!"}
+
+    # Lookup or create caller guest
+    cursor.execute("SELECT id, is_cut_off FROM guests WHERE device_id = ?", (clean_device,))
+    caller = cursor.fetchone()
+    if not caller:
+        cursor.execute(
+            "INSERT INTO guests (name, device_id, is_cut_off, ip_address, location, user_agent) "
+            "VALUES (?, ?, 0, ?, ?, ?)",
+            (clean_name, clean_device, ip, country, ua),
+        )
+        caller_id = cursor.lastrowid
+    else:
+        caller_id = caller[0]
+        cursor.execute(
+            "UPDATE guests SET ip_address = ?, location = ?, user_agent = ? WHERE id = ?",
+            (ip, country, ua, caller_id),
+        )
+        if caller[1]:
+            conn.close()
+            return {"status": "error", "message": "The bartender has cut you off for the evening. 🚰"}
+
+    # Limit caller to 1 pending group round at a time to prevent accidental spam
+    cursor.execute(
+        "SELECT 1 FROM orders WHERE ordered_by_guest_id = ? AND round_id IS NOT NULL AND status = 'pending' LIMIT 1",
+        (caller_id,),
+    )
+    if cursor.fetchone():
+        conn.close()
+        return {"status": "error", "message": "Slow down! The bartender is still pouring your last round."}
+
+    # Validate tagged friends (deduplicate, ignore caller_id if repeated, reject cut-off friends)
+    seen_ids = set()
+    tagged_ids = []
+    for gid in req.guest_ids or []:
+        if gid == caller_id or gid in seen_ids:
+            continue
+        seen_ids.add(gid)
+        cursor.execute("SELECT name, COALESCE(is_cut_off, 0) FROM guests WHERE id = ?", (gid,))
+        g_row = cursor.fetchone()
+        if not g_row:
+            continue
+        if g_row[1]:
+            conn.close()
+            return {
+                "status": "error",
+                "message": f"Heads up: {g_row[0]} has been cut off for the evening and can't be added to the round. 🚰",
+            }
+        tagged_ids.append(gid)
+
+    recipient_guest_ids = []
+    if req.include_self:
+        recipient_guest_ids.append(caller_id)
+    recipient_guest_ids.extend(tagged_ids)
+    total_shots = len(recipient_guest_ids) + extra_count
+
+    if total_shots < 1:
+        conn.close()
+        return {"status": "error", "message": "Pick at least 1 person or extra pour for the round!"}
+    if total_shots > 12:
+        conn.close()
+        return {"status": "error", "message": "Max 12 shots per round!"}
+
+    # Check bottle/item inventory against existing pending pours
+    if current_pours is not None:
+        cursor.execute(
+            "SELECT COUNT(id) FROM orders WHERE menu_id = ? AND status = 'pending'",
+            (req.menu_id,),
+        )
+        pending_for_item = cursor.fetchone()[0] or 0
+        available = max(0, current_pours - pending_for_item)
+        if total_shots > available:
+            conn.close()
+            if available == 0:
+                return {"status": "error", "message": f"Sorry, {snap_name} just ran out!"}
+            return {
+                "status": "error",
+                "message": f"Sorry, only {available} {'pour' if available == 1 else 'pours'} of {snap_name} left in stock!",
+            }
+
+    round_id = "round-" + secrets.token_hex(4)
+
+    # Insert one order row per recipient (first row carries optional note so High Maintenance isn't multiplied)
+    all_slots = list(recipient_guest_ids) + [None] * extra_count
+    for idx, rec_gid in enumerate(all_slots):
+        cursor.execute(
+            "INSERT INTO orders (guest_id, menu_id, custom_item, order_note, custom_abv, custom_calories, "
+            "item_name_snapshot, abv_snapshot, calories_snapshot, round_id, ordered_by_guest_id) "
+            "VALUES (?, ?, NULL, ?, NULL, NULL, ?, ?, ?, ?, ?)",
+            (
+                rec_gid,
+                req.menu_id,
+                clean_note if idx == 0 else None,
+                snap_name,
+                snap_abv,
+                snap_cal,
+                round_id,
+                caller_id,
+            ),
+        )
+
+    conn.commit()
+    conn.close()
+    return {
+        "status": "success",
+        "round_id": round_id,
+        "count": total_shots,
+        "message": f"Round of {total_shots} {snap_name} sent!",
+    }
+
+
 @app.get("/api/orders/active")
 def get_active_orders():
     conn = get_db()
@@ -1864,26 +2076,61 @@ def get_active_orders():
         """
         SELECT orders.id, guests.name,
                COALESCE(orders.custom_item, orders.item_name_snapshot, menu.item_name, 'Removed Drink'),
-               orders.timestamp, orders.order_note
+               orders.timestamp, orders.order_note, orders.round_id, caller.name
         FROM orders
         LEFT JOIN guests ON orders.guest_id = guests.id
+        LEFT JOIN guests caller ON orders.ordered_by_guest_id = caller.id
         LEFT JOIN menu ON orders.menu_id = menu.id
         WHERE orders.status = 'pending'
-        ORDER BY orders.timestamp ASC
+        ORDER BY orders.timestamp ASC, orders.id ASC
         """
     )
-    orders = [
-        {
-            "id": row[0],
-            "guest_name": row[1],
-            "item_name": row[2],
-            "time": _utc_to_eastern_str(row[3], "%m/%d %H:%M"),
-            "raw_time": row[3].replace(" ", "T") + "Z",
-            "note": row[4],
-        }
-        for row in cursor.fetchall()
-    ]
+    rows = cursor.fetchall()
     conn.close()
+
+    orders = []
+    rounds_by_id = {}
+    for oid, gname, item_name, ts, note, rid, caller_name in rows:
+        if not rid:
+            orders.append(
+                {
+                    "id": oid,
+                    "guest_name": gname or "Guest",
+                    "item_name": item_name,
+                    "time": _utc_to_eastern_str(ts, "%m/%d %H:%M"),
+                    "raw_time": ts.replace(" ", "T") + "Z",
+                    "note": note,
+                    "is_round": False,
+                }
+            )
+        else:
+            if rid not in rounds_by_id:
+                entry = {
+                    "id": oid,
+                    "is_round": True,
+                    "round_id": rid,
+                    "round_count": 0,
+                    "ordered_by": caller_name or gname or "Guest",
+                    "recipients": [],
+                    "extra_count": 0,
+                    "guest_name": "",
+                    "item_name": item_name,
+                    "time": _utc_to_eastern_str(ts, "%m/%d %H:%M"),
+                    "raw_time": ts.replace(" ", "T") + "Z",
+                    "note": note,
+                }
+                rounds_by_id[rid] = entry
+                orders.append(entry)
+            entry = rounds_by_id[rid]
+            entry["round_count"] += 1
+            if gname:
+                entry["recipients"].append(gname)
+            else:
+                entry["extra_count"] += 1
+            if note and not entry["note"]:
+                entry["note"] = note
+            entry["guest_name"] = f"🥃 ROUND OF {entry['round_count']} ({entry['ordered_by']})"
+
     return {"orders": orders}
 
 
@@ -1892,7 +2139,7 @@ def get_order_history(date: Optional[str] = None):
     conn = get_db()
     cursor = conn.cursor()
     base_query = """
-        SELECT orders.id, guests.name,
+        SELECT orders.id, COALESCE(guests.name, 'Bar Guest (Round)'),
                COALESCE(orders.custom_item, orders.item_name_snapshot, menu.item_name, 'Removed Drink'),
                orders.timestamp
         FROM orders
@@ -1944,6 +2191,50 @@ def serve_order(order_id: int, user: str = Depends(verify_bartender)):
     conn.commit()
     conn.close()
     return {"message": "Order served!"}
+
+
+@app.post("/api/rounds/{round_id}/serve")
+def serve_round(round_id: str, user: str = Depends(verify_bartender)):
+    conn = get_db()
+    cursor = conn.cursor()
+
+    cursor.execute(
+        "SELECT menu_id, COUNT(id) FROM orders "
+        "WHERE round_id = ? AND status = 'pending' AND keg_history_id IS NULL GROUP BY menu_id",
+        (round_id,),
+    )
+    menu_counts = cursor.fetchall()
+
+    cursor.execute(
+        "UPDATE orders SET status = 'served' WHERE round_id = ? AND status = 'pending'",
+        (round_id,),
+    )
+    served_total = cursor.rowcount
+    if served_total > 0:
+        for m_id, cnt in menu_counts:
+            if m_id and cnt > 0:
+                cursor.execute(
+                    "UPDATE menu SET current_pours = MAX(0, current_pours - ?) "
+                    "WHERE id = ? AND current_pours IS NOT NULL",
+                    (cnt, m_id),
+                )
+
+    conn.commit()
+    conn.close()
+    return {"message": f"Round served ({served_total})!", "served": served_total}
+
+
+@app.post("/api/rounds/{round_id}/reject")
+def reject_round(round_id: str, req: RejectRequest, user: str = Depends(verify_bartender)):
+    conn = get_db()
+    cursor = conn.cursor()
+    cursor.execute(
+        "UPDATE orders SET status = 'rejected', reject_reason = ? WHERE round_id = ? AND status = 'pending'",
+        (req.reason, round_id),
+    )
+    conn.commit()
+    conn.close()
+    return {"message": "Round rejected!"}
 
 
 @app.post("/api/orders/{order_id}/reject")
@@ -2298,7 +2589,7 @@ def get_stats():
     cursor.execute(
         """
         SELECT guests.name, COUNT(orders.id) as count
-        FROM orders LEFT JOIN guests ON orders.guest_id = guests.id
+        FROM orders JOIN guests ON orders.guest_id = guests.id
         WHERE orders.status != 'rejected' AND orders.timestamp >= ?
         GROUP BY guests.id ORDER BY count DESC LIMIT 5
         """,
@@ -2309,7 +2600,7 @@ def get_stats():
     cursor.execute(
         """
         SELECT guests.name, COUNT(orders.id) as count
-        FROM orders LEFT JOIN guests ON orders.guest_id = guests.id
+        FROM orders JOIN guests ON orders.guest_id = guests.id
         WHERE orders.status != 'rejected'
         GROUP BY guests.id ORDER BY count DESC LIMIT 5
         """
@@ -2363,7 +2654,7 @@ def get_stats():
                orders.order_note,
                menu.container,
                menu.category
-        FROM orders JOIN guests ON orders.guest_id = guests.id
+        FROM orders LEFT JOIN guests ON orders.guest_id = guests.id
         LEFT JOIN menu ON orders.menu_id = menu.id
         WHERE orders.status != 'rejected' AND orders.timestamp >= ?
         ORDER BY orders.timestamp ASC, orders.id ASC
@@ -2377,6 +2668,16 @@ def get_stats():
     guest_stats = {}
 
     for name, drink_name, abv_str, cal_str, ts, custom, order_note, container, category in tonight_orders:
+        c = 0
+        if cal_str:
+            cal_match = re.search(r"\d+", str(cal_str))
+            if cal_match:
+                c = int(cal_match.group())
+                total_cals += c
+
+        if not name:
+            continue
+
         if name not in guest_stats:
             guest_stats[name] = {
                 "drinks": 0,
@@ -2396,6 +2697,7 @@ def get_stats():
         gs["drinks"] += 1
         gs["last_ts"] = ts
         gs["timestamps"].append(ts)
+        gs["cals"] += c
         if drink_name:
             clean_drink = drink_name.strip()
             gs["drink_counts"][clean_drink] = gs["drink_counts"].get(clean_drink, 0) + 1
@@ -2407,13 +2709,6 @@ def get_stats():
             gs["drafts"] += 1
         if category in ("Shot", "Liquor") or container == "Liquor":
             gs["shots"] += 1
-
-        if cal_str:
-            cal_match = re.search(r"\d+", str(cal_str))
-            if cal_match:
-                c = int(cal_match.group())
-                total_cals += c
-                gs["cals"] += c
 
         abv_val = None
         if abv_str:

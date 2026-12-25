@@ -127,6 +127,10 @@
                     <option value="cal_desc">Highest Calories</option>
                 </select>
             </div>
+            <button id="open-round-banner" type="button" onclick="openRoundModal()" class="hidden w-full bg-gradient-to-r from-amber-700/90 via-orange-700/90 to-red-800/90 hover:from-amber-600 hover:to-red-700 text-white font-black text-sm tracking-wide py-3 px-4 rounded-xl border border-amber-500/70 shadow-lg transition active:scale-[0.98] flex items-center justify-between">
+                <span class="flex items-center gap-2"><span class="text-xl">🥃</span> Order a Round of Shots for the Group</span>
+                <span class="text-amber-200 text-xs font-bold uppercase tracking-wider">Tag Crew ➔</span>
+            </button>
         </div>
 
         <div id="menu-list" class="space-y-4"></div>
@@ -137,6 +141,66 @@
                 <input type="date" id="history-date" onchange="loadMyHistory()" class="bg-gray-800 text-white rounded px-2 py-1 text-sm border border-gray-600 focus:outline-none">
             </div>
             <div id="my-history-list" class="space-y-2"></div>
+        </div>
+    </div>
+
+    <!-- Round of Shots Modal -->
+    <div id="round-modal" class="hidden fixed inset-0 z-[110] bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-3">
+        <div class="bg-gray-900 border-2 border-amber-500/80 rounded-2xl shadow-2xl w-full max-w-md max-h-[90vh] flex flex-col overflow-hidden">
+            <div class="flex items-center justify-between px-5 py-4 border-b border-gray-800 bg-gradient-to-r from-amber-950/80 to-red-950/60 shrink-0">
+                <div>
+                    <h2 class="text-xl font-black text-amber-300">🥃 Round of Shots</h2>
+                    <p class="text-xs text-gray-300 mt-0.5">Everyone gets credit on their own tab & stats</p>
+                </div>
+                <button type="button" onclick="closeRoundModal()" class="text-gray-400 hover:text-white bg-gray-800 border border-gray-700 rounded-lg px-2.5 py-1 text-sm font-bold">✕</button>
+            </div>
+
+            <div class="p-5 space-y-4 overflow-y-auto flex-1">
+                <div>
+                    <label class="block text-xs font-bold uppercase tracking-wider text-amber-300 mb-1.5">1. Pick the Shot</label>
+                    <select id="round-shot-select" onchange="updateRoundSummary()" class="w-full bg-gray-800 text-white text-sm font-bold rounded-xl px-3 py-2.5 border border-gray-600 focus:outline-none focus:border-amber-400"></select>
+                </div>
+
+                <div>
+                    <label class="block text-xs font-bold uppercase tracking-wider text-amber-300 mb-2">2. Who's Taking One?</label>
+
+                    <div id="round-self-wrap" class="mb-3"></div>
+
+                    <div id="round-tonight-section" class="mb-3 hidden">
+                        <div class="text-[11px] font-bold uppercase tracking-wider text-gray-400 mb-1.5">Here Tonight</div>
+                        <div id="round-tonight-chips" class="flex flex-wrap gap-2"></div>
+                    </div>
+
+                    <div id="round-regulars-section" class="mb-3 hidden">
+                        <div class="text-[11px] font-bold uppercase tracking-wider text-gray-500 mb-1.5">Other Regulars</div>
+                        <div id="round-regulars-chips" class="flex flex-wrap gap-1.5"></div>
+                    </div>
+
+                    <div class="bg-gray-800/80 border border-gray-700 rounded-xl px-3.5 py-2.5 flex items-center justify-between">
+                        <div>
+                            <div class="text-sm font-bold text-gray-200">Extra / No Phone</div>
+                            <div class="text-[11px] text-gray-400">Counts toward bottle stock & Liquid Diet</div>
+                        </div>
+                        <div class="flex items-center gap-2.5">
+                            <button type="button" onclick="adjustRoundExtras(-1)" class="w-8 h-8 rounded-lg bg-gray-900 hover:bg-gray-700 border border-gray-600 text-white font-black text-base transition">−</button>
+                            <span id="round-extra-count" class="text-lg font-black text-amber-300 w-6 text-center">0</span>
+                            <button type="button" onclick="adjustRoundExtras(1)" class="w-8 h-8 rounded-lg bg-gray-900 hover:bg-gray-700 border border-gray-600 text-white font-black text-base transition">+</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div>
+                    <label class="block text-xs font-bold uppercase tracking-wider text-gray-400 mb-1.5">3. Optional Note</label>
+                    <input type="text" id="round-note-input" placeholder="e.g. Chilled, lime wedges, pickleback..." class="w-full bg-gray-800 text-white text-sm rounded-xl px-3 py-2 border border-gray-600 focus:outline-none focus:border-amber-400">
+                </div>
+            </div>
+
+            <div class="px-5 py-4 border-t border-gray-800 bg-gray-950/80 shrink-0 space-y-2.5">
+                <div id="round-summary-text" class="text-xs text-gray-300 text-center font-medium"></div>
+                <button id="round-submit-btn" type="button" onclick="submitRoundOrder()" class="w-full bg-amber-600 hover:bg-amber-500 text-white font-black text-base py-3 rounded-xl shadow-lg transition active:scale-[0.98]">
+                    🥃 Send Round
+                </button>
+            </div>
         </div>
     </div>
 
@@ -508,9 +572,12 @@
             }
 
             let availableShots = (!isSoldOut && !isClosed && !isShotOrLiquor) ? getAvailableShots() : [];
-            let shotToggleBtn = availableShots.length > 0
-                ? `<button type="button" onclick="toggleShotPicker('${noteSuffix}')" class="text-[11px] font-bold text-amber-300 hover:text-amber-200 bg-amber-950/60 border border-amber-700/70 px-2 py-0.5 rounded-full transition">🥃 + Add a shot</button>`
-                : '';
+            let shotToggleBtn = '';
+            if (availableShots.length > 0) {
+                shotToggleBtn = `<button type="button" onclick="toggleShotPicker('${noteSuffix}')" class="text-[11px] font-bold text-amber-300 hover:text-amber-200 bg-amber-950/60 border border-amber-700/70 px-2 py-0.5 rounded-full transition">🥃 + Add a shot</button>`;
+            } else if (!isSoldOut && !isClosed && isShotOrLiquor) {
+                shotToggleBtn = `<button type="button" onclick="openRoundModal(${drink.id})" class="text-[11px] font-bold text-amber-300 hover:text-amber-200 bg-amber-950/60 border border-amber-700/70 px-2 py-0.5 rounded-full transition">🥃 Order a round</button>`;
+            }
 
             let shotOptionsHtml = availableShots.map(s => {
                 const abvSuffix = s.abv ? ` (${escapeHtml(s.abv)})` : '';
@@ -557,6 +624,15 @@
         }
 
         function renderMenu() {
+            const roundBanner = document.getElementById('open-round-banner');
+            if (roundBanner) {
+                if (barStatus !== 'closed' && getAvailableShots().length > 0) {
+                    roundBanner.classList.remove('hidden');
+                } else {
+                    roundBanner.classList.add('hidden');
+                }
+            }
+
             const sortType = document.getElementById('sort-selector').value;
             const searchTerm = document.getElementById('search-input').value.toLowerCase();
 
@@ -875,6 +951,236 @@
                     access_code: activeCode
                 })
             }).then(res => res.json()).then(data => processResponse(data, nameInput));
+        }
+
+        // --- Group Round of Shots Modal ---
+        let roundIncludeSelf = true;
+        let roundSelectedGuestIds = new Set();
+        let roundExtraCount = 0;
+        let roundRosterCache = { tonight: [], regulars: [] };
+        let roundSubmitting = false;
+
+        function openRoundModal(preselectMenuId = null) {
+            if (barStatus === 'closed') {
+                alert("🔴 The bar is currently closed.");
+                return;
+            }
+            const shots = getAvailableShots();
+            if (shots.length === 0) {
+                alert("No shots or liquors are currently in stock.");
+                return;
+            }
+
+            roundIncludeSelf = true;
+            roundSelectedGuestIds = new Set();
+            roundExtraCount = 0;
+            roundSubmitting = false;
+
+            const sel = document.getElementById('round-shot-select');
+            sel.innerHTML = shots.map(s => {
+                let extra = [];
+                if (s.abv) extra.push(s.abv);
+                if (s.current_pours !== null && s.current_pours !== undefined) {
+                    extra.push(`${s.current_pours} left`);
+                }
+                const suffix = extra.length ? ` (${escapeHtml(extra.join(' • '))})` : '';
+                return `<option value="${s.id}">🥃 ${escapeHtml(s.item_name)}${suffix}</option>`;
+            }).join('');
+
+            if (preselectMenuId && shots.some(s => s.id === preselectMenuId)) {
+                sel.value = String(preselectMenuId);
+            }
+
+            document.getElementById('round-note-input').value = '';
+            document.getElementById('round-extra-count').innerText = '0';
+            document.getElementById('round-modal').classList.remove('hidden');
+
+            renderRoundRoster();
+            updateRoundSummary();
+
+            fetch(`/api/guests/roster?device_id=${encodeURIComponent(deviceId)}`)
+                .then(r => r.json())
+                .then(data => {
+                    roundRosterCache = {
+                        tonight: data.tonight || [],
+                        regulars: data.regulars || []
+                    };
+                    renderRoundRoster();
+                    updateRoundSummary();
+                })
+                .catch(() => {});
+        }
+
+        function closeRoundModal() {
+            document.getElementById('round-modal').classList.add('hidden');
+        }
+
+        function toggleRoundSelf() {
+            roundIncludeSelf = !roundIncludeSelf;
+            renderRoundRoster();
+            updateRoundSummary();
+        }
+
+        function toggleRoundGuest(gid) {
+            if (roundSelectedGuestIds.has(gid)) {
+                roundSelectedGuestIds.delete(gid);
+            } else {
+                const total = (roundIncludeSelf ? 1 : 0) + roundSelectedGuestIds.size + roundExtraCount;
+                if (total >= 12) return;
+                roundSelectedGuestIds.add(gid);
+            }
+            renderRoundRoster();
+            updateRoundSummary();
+        }
+
+        function adjustRoundExtras(delta) {
+            const total = (roundIncludeSelf ? 1 : 0) + roundSelectedGuestIds.size + roundExtraCount;
+            if (delta > 0 && total >= 12) return;
+            roundExtraCount = Math.max(0, Math.min(12, roundExtraCount + delta));
+            document.getElementById('round-extra-count').innerText = String(roundExtraCount);
+            updateRoundSummary();
+        }
+
+        function renderRoundRoster() {
+            const selfWrap = document.getElementById('round-self-wrap');
+            if (selfWrap) {
+                const selfCls = roundIncludeSelf
+                    ? 'bg-emerald-700/90 text-white border-emerald-400 shadow'
+                    : 'bg-gray-800 text-gray-400 border-gray-600 hover:text-white';
+                selfWrap.innerHTML = `
+                    <button type="button" onclick="toggleRoundSelf()" class="px-3.5 py-2 rounded-xl border text-sm font-bold transition ${selfCls}">
+                        ${roundIncludeSelf ? '✓' : '+'} You (${escapeHtml(guestName || 'Me')})
+                    </button>
+                `;
+            }
+
+            const renderChip = (g, compact = false) => {
+                const active = roundSelectedGuestIds.has(g.id);
+                const cls = active
+                    ? 'bg-amber-600 text-white border-amber-300 shadow'
+                    : (compact
+                        ? 'bg-gray-800/80 text-gray-300 border-gray-700 hover:border-amber-500/70'
+                        : 'bg-gray-800 text-gray-200 border-gray-600 hover:border-amber-400');
+                const sizeCls = compact ? 'px-2.5 py-1.5 text-xs' : 'px-3 py-1.5 text-sm';
+                return `<button type="button" onclick="toggleRoundGuest(${g.id})" class="${sizeCls} rounded-xl border font-bold transition ${cls}">${active ? '✓ ' : '+ '}${escapeHtml(g.name)}</button>`;
+            };
+
+            const tonightSec = document.getElementById('round-tonight-section');
+            const tonightEl = document.getElementById('round-tonight-chips');
+            if (roundRosterCache.tonight.length > 0) {
+                tonightSec.classList.remove('hidden');
+                tonightEl.innerHTML = roundRosterCache.tonight.map(g => renderChip(g, false)).join('');
+            } else {
+                tonightSec.classList.add('hidden');
+                tonightEl.innerHTML = '';
+            }
+
+            const regSec = document.getElementById('round-regulars-section');
+            const regEl = document.getElementById('round-regulars-chips');
+            if (roundRosterCache.regulars.length > 0) {
+                regSec.classList.remove('hidden');
+                regEl.innerHTML = roundRosterCache.regulars.map(g => renderChip(g, true)).join('');
+            } else {
+                regSec.classList.add('hidden');
+                regEl.innerHTML = '';
+            }
+        }
+
+        function updateRoundSummary() {
+            const sel = document.getElementById('round-shot-select');
+            const summaryEl = document.getElementById('round-summary-text');
+            const submitBtn = document.getElementById('round-submit-btn');
+            if (!sel || !summaryEl || !submitBtn) return;
+
+            const allRoster = [...roundRosterCache.tonight, ...roundRosterCache.regulars];
+            const names = [];
+            if (roundIncludeSelf) names.push(guestName || 'You');
+            roundSelectedGuestIds.forEach(gid => {
+                const g = allRoster.find(x => x.id === gid);
+                if (g) names.push(g.name);
+            });
+            if (roundExtraCount > 0) {
+                names.push(`+${roundExtraCount} Extra`);
+            }
+
+            const total = (roundIncludeSelf ? 1 : 0) + roundSelectedGuestIds.size + roundExtraCount;
+            const shotObj = menuData.find(d => d.id === parseInt(sel.value, 10));
+            const shotName = shotObj ? shotObj.item_name : 'shots';
+
+            if (total === 0) {
+                summaryEl.innerText = 'Tap at least 1 person or add an extra pour above';
+                submitBtn.disabled = true;
+                submitBtn.className = 'w-full bg-gray-700 text-gray-400 font-black text-base py-3 rounded-xl cursor-not-allowed';
+                submitBtn.innerText = '🥃 Pick Drinkers';
+                return;
+            }
+
+            summaryEl.innerText = `${total}× ${shotName} • ${names.join(', ')}`;
+            submitBtn.disabled = roundSubmitting;
+            submitBtn.className = 'w-full bg-amber-600 hover:bg-amber-500 text-white font-black text-base py-3 rounded-xl shadow-lg transition active:scale-[0.98]';
+            submitBtn.innerText = roundSubmitting
+                ? 'Sending Round...'
+                : `🥃 Send Round of ${total} ${total === 1 ? 'Shot' : 'Shots'}`;
+        }
+
+        function submitRoundOrder() {
+            if (roundSubmitting) return;
+            if (barStatus === 'closed') {
+                alert("🔴 The bar is currently closed.");
+                return;
+            }
+            if (roundIncludeSelf && !verifyWaterCheck()) return;
+
+            const sel = document.getElementById('round-shot-select');
+            const menuId = parseInt(sel.value, 10);
+            if (isNaN(menuId)) return;
+
+            const total = (roundIncludeSelf ? 1 : 0) + roundSelectedGuestIds.size + roundExtraCount;
+            if (total < 1) return;
+
+            roundSubmitting = true;
+            updateRoundSummary();
+
+            const noteVal = document.getElementById('round-note-input').value.trim() || null;
+            const activeCode = localStorage.getItem('bar_access_code') || '';
+
+            fetch('/order/round', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    guest_name: guestName,
+                    device_id: deviceId,
+                    menu_id: menuId,
+                    include_self: roundIncludeSelf,
+                    guest_ids: Array.from(roundSelectedGuestIds),
+                    extra_count: roundExtraCount,
+                    order_note: noteVal,
+                    access_code: activeCode
+                })
+            })
+            .then(r => r.json())
+            .then(data => {
+                roundSubmitting = false;
+                if (data.status === 'error') {
+                    updateRoundSummary();
+                    alert(`🚫 ${data.message}`);
+                    if (data.message && data.message.includes('Invalid access code')) {
+                        closeRoundModal();
+                        checkCodeAccess();
+                    }
+                    return;
+                }
+                localStorage.setItem('bar_has_ordered', 'true');
+                closeRoundModal();
+                alert(`🥃 ${data.message}`);
+                loadMenu();
+                loadMyHistory();
+            })
+            .catch(() => {
+                roundSubmitting = false;
+                updateRoundSummary();
+                alert("Couldn't send round — please try again.");
+            });
         }
 
         checkCodeAccess();

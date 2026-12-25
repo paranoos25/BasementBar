@@ -505,9 +505,12 @@
                     q.innerHTML = '<div class="text-4xl text-gray-400 italic h-full flex items-center justify-center font-bold">Bar is clear!</div>';
                 } else {
                     data.orders.slice(0, 3).forEach((order, index) => {
-                        let extraClass = index === 0 ? 'bg-gray-900/80 border-l-[8px] border-green-500 animate-pulse' : 'bg-gray-900/50 border-l-[4px] border-blue-500';
-                        let nameColor = index === 0 ? 'text-green-300' : 'text-white';
-                        q.innerHTML += `<div class="flex justify-between items-center p-3 rounded-2xl ${extraClass} shadow-lg gap-4 shrink-0"><div class="text-3xl font-black ${nameColor} uppercase break-words leading-tight w-[45%]">${escapeDashHtml(order.guest_name)}</div><div class="text-2xl text-blue-200 font-bold text-right break-words leading-tight w-[50%]">${escapeDashHtml(order.item_name)}</div></div>`;
+                        let extraClass = order.is_round
+                            ? (index === 0 ? 'bg-amber-950/60 border-l-[8px] border-amber-500 animate-pulse' : 'bg-amber-950/40 border-l-[4px] border-amber-500')
+                            : (index === 0 ? 'bg-gray-900/80 border-l-[8px] border-green-500 animate-pulse' : 'bg-gray-900/50 border-l-[4px] border-blue-500');
+                        let nameColor = order.is_round ? 'text-amber-300' : (index === 0 ? 'text-green-300' : 'text-white');
+                        let drinkLabel = order.is_round ? `${order.round_count}× ${order.item_name}` : order.item_name;
+                        q.innerHTML += `<div class="flex justify-between items-center p-3 rounded-2xl ${extraClass} shadow-lg gap-4 shrink-0"><div class="text-3xl font-black ${nameColor} uppercase break-words leading-tight w-[45%]">${escapeDashHtml(order.guest_name)}</div><div class="text-2xl text-blue-200 font-bold text-right break-words leading-tight w-[50%]">${escapeDashHtml(drinkLabel)}</div></div>`;
                     });
                     if (data.orders.length > 3) {
                         q.innerHTML += `<div class="text-center text-2xl text-gray-300 font-bold shrink-0">+ ${data.orders.length - 3} more waiting</div>`;
