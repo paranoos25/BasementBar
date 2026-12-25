@@ -204,6 +204,39 @@
         </div>
     </div>
 
+    <!-- GUEST PROFILE MODAL (NICKNAME + REAL NAME) -->
+    <div id="guest-profile-modal" class="fixed inset-0 bg-black/85 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
+        <div class="bg-gray-900 border border-blue-500/60 rounded-2xl w-full max-w-sm shadow-2xl overflow-hidden flex flex-col">
+            <div class="px-5 py-4 border-b border-gray-800 bg-gradient-to-r from-blue-950/70 to-gray-900 flex items-center justify-between gap-2">
+                <div>
+                    <h2 id="profile-modal-title" class="text-lg font-black text-blue-300">🍺 Welcome to the Bar!</h2>
+                    <p id="profile-modal-subtitle" class="text-xs text-gray-400 mt-0.5">Pick a fun nickname for the TV and your real name for the bartender.</p>
+                </div>
+                <button id="profile-modal-close-btn" type="button" onclick="closeGuestProfileModal(true)" class="hidden text-gray-400 hover:text-white text-xl font-bold px-2">✕</button>
+            </div>
+
+            <form onsubmit="saveGuestProfile(event)" class="p-5 space-y-4">
+                <div>
+                    <label for="profile-nickname-input" class="block text-xs font-bold uppercase tracking-wider text-gray-300 mb-1.5">Nickname <span class="text-blue-400 font-normal normal-case">(shown on TV &amp; awards)</span></label>
+                    <input type="text" id="profile-nickname-input" maxlength="40" autocomplete="off" placeholder="e.g. Deez, Sir Drinks-a-Lot, Sarah..." class="w-full bg-gray-800 text-white text-base rounded-xl px-3.5 py-2.5 border border-gray-600 focus:outline-none focus:border-blue-400 font-semibold">
+                </div>
+
+                <div>
+                    <label for="profile-realname-input" class="block text-xs font-bold uppercase tracking-wider text-gray-300 mb-1.5">Real Name <span class="text-amber-300 font-normal normal-case">(bartender only)</span></label>
+                    <input type="text" id="profile-realname-input" maxlength="50" autocomplete="name" placeholder="e.g. Dave Smith" class="w-full bg-gray-800 text-white text-base rounded-xl px-3.5 py-2.5 border border-gray-600 focus:outline-none focus:border-amber-400 font-semibold">
+                    <p class="text-[11px] text-gray-400 mt-1.5 leading-snug">Only the bartender sees this so they know who to hand the drink to! Your nickname still shows on the TV.</p>
+                </div>
+
+                <div id="profile-modal-error" class="hidden text-xs text-red-400 font-bold bg-red-950/50 border border-red-700/60 rounded-lg px-3 py-2"></div>
+
+                <div class="flex gap-2 pt-1">
+                    <button id="profile-modal-skip-btn" type="button" onclick="closeGuestProfileModal(true)" class="hidden bg-gray-800 hover:bg-gray-700 text-gray-300 px-3.5 py-2.5 rounded-xl text-sm font-bold border border-gray-700 transition">Skip for now</button>
+                    <button id="profile-modal-submit-btn" type="submit" class="flex-1 bg-blue-600 hover:bg-blue-500 text-white font-black text-base py-2.5 rounded-xl shadow-lg transition active:scale-[0.98]">🍻 Let's Drink!</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
     <script>
         // All state variables declared first to prevent Temporal Dead Zone ReferenceErrors
         let drinkCount = 0;
@@ -231,12 +264,105 @@
         }
 
         let guestName = localStorage.getItem('bar_guest_name') || '';
+        let guestRealName = localStorage.getItem('bar_guest_real_name') || '';
+        let profileModalMode = null;
+
+        function openGuestProfileModal(mode = 'new') {
+            profileModalMode = mode;
+            const modal = document.getElementById('guest-profile-modal');
+            const titleEl = document.getElementById('profile-modal-title');
+            const subEl = document.getElementById('profile-modal-subtitle');
+            const nickInput = document.getElementById('profile-nickname-input');
+            const realInput = document.getElementById('profile-realname-input');
+            const closeBtn = document.getElementById('profile-modal-close-btn');
+            const skipBtn = document.getElementById('profile-modal-skip-btn');
+            const submitBtn = document.getElementById('profile-modal-submit-btn');
+            const errEl = document.getElementById('profile-modal-error');
+
+            errEl.classList.add('hidden');
+            nickInput.value = guestName || '';
+            realInput.value = guestRealName || '';
+
+            if (mode === 'returning') {
+                titleEl.textContent = `👋 Welcome back, ${guestName || 'friend'}!`;
+                subEl.textContent = 'Quick favor for the bartender — drop your real name so we know who is getting the drinks!';
+                closeBtn.classList.remove('hidden');
+                skipBtn.classList.remove('hidden');
+                skipBtn.textContent = 'Skip for now';
+                submitBtn.textContent = 'Save Profile';
+            } else if (mode === 'edit') {
+                titleEl.textContent = '✏️ Edit Your Bar Profile';
+                subEl.textContent = 'Update your TV nickname or real name for the bartender.';
+                closeBtn.classList.remove('hidden');
+                skipBtn.classList.remove('hidden');
+                skipBtn.textContent = 'Cancel';
+                submitBtn.textContent = 'Save Changes';
+            } else {
+                titleEl.textContent = '🍺 Welcome to the Bar!';
+                subEl.textContent = 'Pick a fun nickname for the TV and your real name for the bartender.';
+                closeBtn.classList.add('hidden');
+                skipBtn.classList.add('hidden');
+                submitBtn.textContent = "🍻 Let's Drink!";
+            }
+
+            modal.classList.remove('hidden');
+            setTimeout(() => {
+                if (mode === 'returning' && guestName) {
+                    realInput.focus();
+                } else {
+                    nickInput.focus();
+                }
+            }, 40);
+        }
+
+        function closeGuestProfileModal(skipped = false) {
+            if (skipped && profileModalMode === 'returning') {
+                sessionStorage.setItem('bar_realname_prompted', '1');
+            }
+            profileModalMode = null;
+            document.getElementById('guest-profile-modal').classList.add('hidden');
+        }
+
+        function saveGuestProfile(e) {
+            if (e) e.preventDefault();
+            const nickInput = document.getElementById('profile-nickname-input');
+            const realInput = document.getElementById('profile-realname-input');
+            const errEl = document.getElementById('profile-modal-error');
+
+            const newNick = nickInput.value.trim();
+            const newReal = realInput.value.trim();
+
+            if (!newNick) {
+                errEl.textContent = 'Please enter a nickname so we know what to put on the TV!';
+                errEl.classList.remove('hidden');
+                nickInput.focus();
+                return;
+            }
+            if (!newReal && profileModalMode === 'new') {
+                errEl.textContent = 'Please enter your real name so the bartender knows who ordered!';
+                errEl.classList.remove('hidden');
+                realInput.focus();
+                return;
+            }
+
+            guestName = newNick;
+            guestRealName = newReal;
+            localStorage.setItem('bar_guest_name', guestName);
+            localStorage.setItem('bar_guest_real_name', guestRealName);
+            sessionStorage.setItem('bar_realname_prompted', '1');
+            updateGreeting();
+            closeGuestProfileModal(false);
+
+            fetch(`/api/guest/${encodeURIComponent(deviceId)}/name`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ new_name: guestName, real_name: guestRealName })
+            }).catch(() => {});
+        }
 
         function ensureGuestName() {
             if (!guestName || guestName.trim() === "") {
-                let entered = prompt("Welcome to the Basement Bar! What's your name?");
-                guestName = (entered && entered.trim() !== "") ? entered.trim() : "Thirsty Guest";
-                localStorage.setItem('bar_guest_name', guestName);
+                openGuestProfileModal('new');
             }
             updateGreeting();
         }
@@ -244,22 +370,12 @@
         function updateGreeting() {
             let icons = (currentTeam === 'christmas') ? '🎄🎅' : (currentTeam === 'bluejays') ? '⚾🧢' : '🏈🏒';
             let displayName = escapeHtml(guestName || 'Guest');
-            document.getElementById('greeting').innerHTML = `${icons} What are you having, <span class="border-b-2 border-dashed border-gray-400 cursor-pointer hover:text-white transition" onclick="editMyName()" title="Tap to change your name">${displayName}</span>?`;
+            document.getElementById('greeting').innerHTML = `${icons} What are you having, <span class="border-b-2 border-dashed border-gray-400 cursor-pointer hover:text-white transition" onclick="editMyName()" title="Tap to edit your nickname or real name">${displayName}</span>?`;
         }
         updateGreeting();
 
         function editMyName() {
-            let newName = prompt("Enter your new name:", guestName);
-            if (newName && newName.trim() !== "" && newName.trim() !== guestName) {
-                guestName = newName.trim();
-                localStorage.setItem('bar_guest_name', guestName);
-                updateGreeting();
-                fetch(`/api/guest/${encodeURIComponent(deviceId)}/name`, {
-                    method: 'PUT',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ new_name: guestName })
-                }).catch(() => {});
-            }
+            openGuestProfileModal('edit');
         }
 
         function toggleSection(secKey) {
@@ -806,6 +922,7 @@
                     if (localStorage.getItem('bar_has_ordered') === 'true') {
                         localStorage.removeItem('bar_device_id');
                         localStorage.removeItem('bar_guest_name');
+                        localStorage.removeItem('bar_guest_real_name');
                         localStorage.removeItem('bar_has_ordered');
                         location.reload();
                         return;
@@ -813,7 +930,23 @@
                     document.getElementById('my-history-list').innerHTML = '<p class="text-gray-500 italic text-center text-sm">You haven\'t ordered anything yet.</p>';
                     drinkCount = 0;
                     updateBackgroundGradient(0);
+                    if (guestName && !guestRealName && !profileModalMode && !sessionStorage.getItem('bar_realname_prompted')) {
+                        openGuestProfileModal('returning');
+                    }
                     return;
+                }
+
+                // Sync canonical nickname & real name from server (e.g. bartender edit or merged device)
+                if (data.guest_name && data.guest_name.trim() && data.guest_name.trim() !== guestName) {
+                    guestName = data.guest_name.trim();
+                    localStorage.setItem('bar_guest_name', guestName);
+                    updateGreeting();
+                }
+                if (data.real_name && data.real_name.trim()) {
+                    guestRealName = data.real_name.trim();
+                    localStorage.setItem('bar_guest_real_name', guestRealName);
+                } else if (guestName && !guestRealName && !profileModalMode && !sessionStorage.getItem('bar_realname_prompted')) {
+                    openGuestProfileModal('returning');
                 }
 
                 const list = document.getElementById('my-history-list');
@@ -866,7 +999,7 @@
                 loadMenu();
                 loadMyHistory();
 
-                document.querySelectorAll('input[type="text"]:not(#guest-code-input)').forEach(input => input.value = '');
+                document.querySelectorAll('input[type="text"]:not(#guest-code-input):not(#profile-nickname-input):not(#profile-realname-input)').forEach(input => input.value = '');
                 document.querySelectorAll('input[type="number"]').forEach(input => input.value = '');
                 document.querySelectorAll('[id^="note-container-"], [id^="shot-container-"]').forEach(div => div.classList.add('hidden'));
                 document.querySelectorAll('select[id^="shot-select-"]').forEach(sel => sel.value = '');
@@ -882,6 +1015,10 @@
         function placeOrder(menuId, noteSuffix = null) {
             if (barStatus === 'closed') {
                 alert("🔴 The bar is currently closed.");
+                return;
+            }
+            if (!guestName || !guestName.trim()) {
+                openGuestProfileModal('new');
                 return;
             }
             if (!verifyWaterCheck()) return;
@@ -909,6 +1046,7 @@
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     guest_name: guestName,
+                    real_name: guestRealName,
                     menu_id: menuId,
                     addon_menu_id: addonMenuId,
                     device_id: deviceId,
@@ -922,6 +1060,10 @@
         function submitCustomOrder() {
             if (barStatus === 'closed') {
                 alert("🔴 The bar is currently closed.");
+                return;
+            }
+            if (!guestName || !guestName.trim()) {
+                openGuestProfileModal('new');
                 return;
             }
             if (!verifyWaterCheck()) return;
@@ -942,6 +1084,7 @@
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     guest_name: guestName,
+                    real_name: guestRealName,
                     menu_id: null,
                     device_id: deviceId,
                     custom_item: nameInput,
@@ -1149,6 +1292,7 @@
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     guest_name: guestName,
+                    real_name: guestRealName,
                     device_id: deviceId,
                     menu_id: menuId,
                     include_self: roundIncludeSelf,

@@ -171,6 +171,7 @@ def init_db():
         "ALTER TABLE guests ADD COLUMN location TEXT",
         "ALTER TABLE guests ADD COLUMN user_agent TEXT",
         "ALTER TABLE guests ADD COLUMN aliases TEXT DEFAULT ''",
+        "ALTER TABLE guests ADD COLUMN real_name TEXT DEFAULT ''",
         "ALTER TABLE menu ADD COLUMN abv TEXT",
         "ALTER TABLE menu ADD COLUMN calories TEXT",
         "ALTER TABLE menu ADD COLUMN notes TEXT",
@@ -434,6 +435,7 @@ def verify_bartender(credentials: HTTPBasicCredentials = Depends(security)):
 # --- Pydantic Models ---
 class OrderRequest(BaseModel):
     guest_name: str
+    real_name: Optional[str] = None
     device_id: str
     menu_id: Optional[int] = None
     addon_menu_id: Optional[int] = None
@@ -446,6 +448,7 @@ class OrderRequest(BaseModel):
 
 class RoundOrderRequest(BaseModel):
     guest_name: str
+    real_name: Optional[str] = None
     device_id: str
     menu_id: int
     include_self: bool = True
@@ -484,7 +487,8 @@ class RejectRequest(BaseModel):
 
 
 class NameUpdateRequest(BaseModel):
-    new_name: str
+    new_name: Optional[str] = None
+    real_name: Optional[str] = None
 
 
 class MergeGuestsRequest(BaseModel):
@@ -494,12 +498,13 @@ class MergeGuestsRequest(BaseModel):
 
 def _resolve_guest_by_device(cursor, device_id: Optional[str]):
     """Resolve a guest by primary device_id or a merged secondary device_id in guest_devices.
-    Returns (id, name, primary_device_id, is_cut_off, ip_address, location, user_agent, aliases) or None.
+    Returns (id, name, primary_device_id, is_cut_off, ip_address, location, user_agent, aliases, real_name) or None.
     """
     if not device_id:
         return None
     cursor.execute(
-        "SELECT id, name, device_id, COALESCE(is_cut_off, 0), ip_address, location, user_agent, COALESCE(aliases, '') "
+        "SELECT id, name, device_id, COALESCE(is_cut_off, 0), ip_address, location, user_agent, "
+        "COALESCE(aliases, ''), COALESCE(real_name, '') "
         "FROM guests WHERE device_id = ?",
         (device_id,),
     )
@@ -507,7 +512,8 @@ def _resolve_guest_by_device(cursor, device_id: Optional[str]):
     if row:
         return row
     cursor.execute(
-        "SELECT g.id, g.name, g.device_id, COALESCE(g.is_cut_off, 0), g.ip_address, g.location, g.user_agent, COALESCE(g.aliases, '') "
+        "SELECT g.id, g.name, g.device_id, COALESCE(g.is_cut_off, 0), g.ip_address, g.location, g.user_agent, "
+        "COALESCE(g.aliases, ''), COALESCE(g.real_name, '') "
         "FROM guest_devices gd JOIN guests g ON gd.guest_id = g.id WHERE gd.device_id = ?",
         (device_id,),
     )
@@ -1860,23 +1866,30 @@ def place_order(order: OrderRequest, request: Request):
 
     # Match by primary device_id or a merged secondary browser in guest_devices
     guest = _resolve_guest_by_device(cursor, clean_device)
+    clean_real_name = (order.real_name or "").strip()
 
     max_pending_orders = 2
     requested_count = 2 if order.addon_menu_id is not None else 1
 
     if not guest:
         cursor.execute(
-            "INSERT INTO guests (name, device_id, is_cut_off, ip_address, location, user_agent) "
-            "VALUES (?, ?, 0, ?, ?, ?)",
-            (clean_name, clean_device, ip, country, ua),
+            "INSERT INTO guests (name, real_name, device_id, is_cut_off, ip_address, location, user_agent) "
+            "VALUES (?, ?, ?, 0, ?, ?, ?)",
+            (clean_name, clean_real_name, clean_device, ip, country, ua),
         )
         guest_id = cursor.lastrowid
     else:
         guest_id = guest[0]
-        cursor.execute(
-            "UPDATE guests SET ip_address = ?, location = ?, user_agent = ? WHERE id = ?",
-            (ip, country, ua, guest_id),
-        )
+        if clean_real_name and not (guest[8] or "").strip():
+            cursor.execute(
+                "UPDATE guests SET ip_address = ?, location = ?, user_agent = ?, real_name = ? WHERE id = ?",
+                (ip, country, ua, clean_real_name, guest_id),
+            )
+        else:
+            cursor.execute(
+                "UPDATE guests SET ip_address = ?, location = ?, user_agent = ? WHERE id = ?",
+                (ip, country, ua, guest_id),
+            )
         if guest[3]:
             conn.close()
             return {"status": "error", "message": "The bartender has cut you off for the evening. 🚰"}
@@ -2026,19 +2039,26 @@ def place_round_order(req: RoundOrderRequest, request: Request):
 
     # Lookup or create caller guest (supporting merged secondary browsers)
     caller = _resolve_guest_by_device(cursor, clean_device)
+    clean_real_name = (req.real_name or "").strip()
     if not caller:
         cursor.execute(
-            "INSERT INTO guests (name, device_id, is_cut_off, ip_address, location, user_agent) "
-            "VALUES (?, ?, 0, ?, ?, ?)",
-            (clean_name, clean_device, ip, country, ua),
+            "INSERT INTO guests (name, real_name, device_id, is_cut_off, ip_address, location, user_agent) "
+            "VALUES (?, ?, ?, 0, ?, ?, ?)",
+            (clean_name, clean_real_name, clean_device, ip, country, ua),
         )
         caller_id = cursor.lastrowid
     else:
         caller_id = caller[0]
-        cursor.execute(
-            "UPDATE guests SET ip_address = ?, location = ?, user_agent = ? WHERE id = ?",
-            (ip, country, ua, caller_id),
-        )
+        if clean_real_name and not (caller[8] or "").strip():
+            cursor.execute(
+                "UPDATE guests SET ip_address = ?, location = ?, user_agent = ?, real_name = ? WHERE id = ?",
+                (ip, country, ua, clean_real_name, caller_id),
+            )
+        else:
+            cursor.execute(
+                "UPDATE guests SET ip_address = ?, location = ?, user_agent = ? WHERE id = ?",
+                (ip, country, ua, caller_id),
+            )
         if caller[3]:
             conn.close()
             return {"status": "error", "message": "The bartender has cut you off for the evening. 🚰"}
@@ -2133,14 +2153,16 @@ def place_round_order(req: RoundOrderRequest, request: Request):
 
 
 @app.get("/api/orders/active")
-def get_active_orders():
+def get_active_orders(request: Request):
+    is_bartender = _is_bartender_request(request)
     conn = get_db()
     cursor = conn.cursor()
     cursor.execute(
         """
         SELECT orders.id, guests.name,
                COALESCE(orders.custom_item, orders.item_name_snapshot, menu.item_name, 'Removed Drink'),
-               orders.timestamp, orders.order_note, orders.round_id, caller.name
+               orders.timestamp, orders.order_note, orders.round_id, caller.name,
+               COALESCE(guests.real_name, ''), COALESCE(caller.real_name, '')
         FROM orders
         LEFT JOIN guests ON orders.guest_id = guests.id
         LEFT JOIN guests caller ON orders.ordered_by_guest_id = caller.id
@@ -2154,19 +2176,22 @@ def get_active_orders():
 
     orders = []
     rounds_by_id = {}
-    for oid, gname, item_name, ts, note, rid, caller_name in rows:
+    for oid, gname, item_name, ts, note, rid, caller_name, greal, caller_real in rows:
+        greal_clean = (greal or "").strip()
+        caller_real_clean = (caller_real or "").strip()
         if not rid:
-            orders.append(
-                {
-                    "id": oid,
-                    "guest_name": gname or "Guest",
-                    "item_name": item_name,
-                    "time": _utc_to_eastern_str(ts, "%m/%d %H:%M"),
-                    "raw_time": ts.replace(" ", "T") + "Z",
-                    "note": note,
-                    "is_round": False,
-                }
-            )
+            item = {
+                "id": oid,
+                "guest_name": gname or "Guest",
+                "item_name": item_name,
+                "time": _utc_to_eastern_str(ts, "%m/%d %H:%M"),
+                "raw_time": ts.replace(" ", "T") + "Z",
+                "note": note,
+                "is_round": False,
+            }
+            if is_bartender:
+                item["guest_real_name"] = greal_clean
+            orders.append(item)
         else:
             if rid not in rounds_by_id:
                 entry = {
@@ -2183,12 +2208,17 @@ def get_active_orders():
                     "raw_time": ts.replace(" ", "T") + "Z",
                     "note": note,
                 }
+                if is_bartender:
+                    entry["ordered_by_real_name"] = caller_real_clean or (greal_clean if not caller_name else "")
+                    entry["recipient_details"] = []
                 rounds_by_id[rid] = entry
                 orders.append(entry)
             entry = rounds_by_id[rid]
             entry["round_count"] += 1
             if gname:
                 entry["recipients"].append(gname)
+                if is_bartender:
+                    entry["recipient_details"].append({"name": gname, "real_name": greal_clean})
             else:
                 entry["extra_count"] += 1
             if note and not entry["note"]:
@@ -2199,13 +2229,14 @@ def get_active_orders():
 
 
 @app.get("/api/orders/history")
-def get_order_history(date: Optional[str] = None):
+def get_order_history(request: Request, date: Optional[str] = None):
+    is_bartender = _is_bartender_request(request)
     conn = get_db()
     cursor = conn.cursor()
     base_query = """
         SELECT orders.id, COALESCE(guests.name, 'Bar Guest (Round)'),
                COALESCE(orders.custom_item, orders.item_name_snapshot, menu.item_name, 'Removed Drink'),
-               orders.timestamp
+               orders.timestamp, COALESCE(guests.real_name, '')
         FROM orders
         LEFT JOIN guests ON orders.guest_id = guests.id
         LEFT JOIN menu ON orders.menu_id = menu.id
@@ -2214,20 +2245,22 @@ def get_order_history(date: Optional[str] = None):
     start_utc, end_utc = _eastern_date_bounds_utc(date)
     if start_utc and end_utc:
         cursor.execute(
-            base_query + " AND orders.timestamp >= ? AND orders.timestamp < ? ORDER BY orders.timestamp DESC",
+            base_query + " AND orders.timestamp >= ? AND orders.timestamp < ? ORDER BY orders.timestamp DESC, orders.id DESC",
             (start_utc, end_utc),
         )
     else:
-        cursor.execute(base_query + " ORDER BY orders.timestamp DESC LIMIT 15")
-    orders = [
-        {
+        cursor.execute(base_query + " ORDER BY orders.timestamp DESC, orders.id DESC LIMIT 15")
+    orders = []
+    for row in cursor.fetchall():
+        entry = {
             "id": row[0],
             "guest_name": row[1],
             "item_name": row[2],
             "time": _utc_to_eastern_str(row[3], "%m/%d %H:%M"),
         }
-        for row in cursor.fetchall()
-    ]
+        if is_bartender:
+            entry["guest_real_name"] = (row[4] or "").strip()
+        orders.append(entry)
     conn.close()
     return {"orders": orders}
 
@@ -2440,7 +2473,8 @@ def get_guests(user: str = Depends(verify_bartender)):
                (SELECT COUNT(*) FROM orders o WHERE o.guest_id = g.id AND o.status != 'rejected') AS order_count,
                1 + (SELECT COUNT(*) FROM guest_devices gd WHERE gd.guest_id = g.id) AS device_count,
                (SELECT COUNT(*) FROM orders o WHERE o.guest_id = g.id AND o.status != 'rejected' AND o.timestamp >= ?) AS tonight_count,
-               (SELECT MAX(o.timestamp) FROM orders o WHERE o.guest_id = g.id AND o.status != 'rejected') AS last_order_ts
+               (SELECT MAX(o.timestamp) FROM orders o WHERE o.guest_id = g.id AND o.status != 'rejected') AS last_order_ts,
+               COALESCE(g.real_name, '')
         FROM guests g
         ORDER BY LOWER(g.name) ASC, g.id ASC
         """,
@@ -2461,6 +2495,7 @@ def get_guests(user: str = Depends(verify_bartender)):
             "tonight_count": row[10] or 0,
             "last_order_ts": row[11] or "",
             "last_order": _utc_to_eastern_str(row[11], "%b %d, %I:%M %p") if row[11] else None,
+            "real_name": (row[12] or "").strip(),
         }
         for row in cursor.fetchall()
     ]
@@ -2484,10 +2519,11 @@ def get_guest_history(
         conn.close()
         return {"status": "deleted"}
 
-    guest_id, g_name, _, _, ip, loc, ua, _ = guest
+    guest_id, g_name, _, _, ip, loc, ua, _, g_real_name = guest
     ip = ip or "Local"
     loc = loc or "Local"
     ua = ua or "Unknown Device"
+    g_real_name = (g_real_name or "").strip()
 
     session_start_utc = _get_session_info(cursor)["effective_start_utc"]
     cursor.execute(
@@ -2530,6 +2566,7 @@ def get_guest_history(
     resp = {
         "status": "active",
         "guest_name": g_name,
+        "real_name": g_real_name,
         "history": history,
         "today_count": today_count,
     }
@@ -2542,24 +2579,34 @@ def get_guest_history(
 
 @app.put("/api/guest/{device_id}/name")
 def update_guest_name(device_id: str, req: NameUpdateRequest):
-    clean_name = req.new_name.strip()
-    if not clean_name:
+    clean_name = req.new_name.strip() if req.new_name is not None else None
+    clean_real_name = req.real_name.strip() if req.real_name is not None else None
+    if clean_name is not None and not clean_name:
         return {"status": "error", "message": "Name cannot be empty"}
+    if clean_name is None and clean_real_name is None:
+        return {"status": "error", "message": "No profile changes provided"}
+
     conn = get_db()
     cursor = conn.cursor()
     guest = _resolve_guest_by_device(cursor, device_id)
     if guest:
-        guest_id, old_name, current_aliases = guest[0], guest[1], guest[7]
+        guest_id, old_name, current_aliases, current_real_name = guest[0], guest[1], guest[7], guest[8]
+        final_name = clean_name if clean_name is not None else old_name
+        final_real_name = clean_real_name if clean_real_name is not None else (current_real_name or "")
+
         alias_list = [a.strip() for a in current_aliases.split(",") if a.strip()]
-        if old_name and old_name.lower() != clean_name.lower():
+        if old_name and final_name and old_name.lower() != final_name.lower():
             if old_name.lower() not in [a.lower() for a in alias_list]:
                 alias_list.append(old_name)
-        alias_list = [a for a in alias_list if a.lower() != clean_name.lower()]
+        alias_list = [a for a in alias_list if a.lower() != (final_name or "").lower()]
         new_aliases = ", ".join(alias_list)
-        cursor.execute("UPDATE guests SET name = ?, aliases = ? WHERE id = ?", (clean_name, new_aliases, guest_id))
+        cursor.execute(
+            "UPDATE guests SET name = ?, aliases = ?, real_name = ? WHERE id = ?",
+            (final_name, new_aliases, final_real_name, guest_id),
+        )
     conn.commit()
     conn.close()
-    return {"message": "Guest name updated"}
+    return {"message": "Guest profile updated"}
 
 
 @app.post("/api/guest/{device_id}/toggle_cutoff")
@@ -2616,8 +2663,8 @@ def merge_guests(req: MergeGuestsRequest, user: str = Depends(verify_bartender))
         conn.close()
         raise HTTPException(status_code=404, detail="Guest not found")
 
-    source_id, source_name, source_primary_dev, source_cut, _, _, _, source_aliases = source
-    target_id, target_name, target_primary_dev, target_cut, _, _, _, target_aliases = target
+    source_id, source_name, source_primary_dev, source_cut, _, _, _, source_aliases, source_real_name = source
+    target_id, target_name, target_primary_dev, target_cut, _, _, _, target_aliases, target_real_name = target
 
     if source_id == target_id:
         conn.close()
@@ -2650,10 +2697,11 @@ def merge_guests(req: MergeGuestsRequest, user: str = Depends(verify_bartender))
                 alias_list.append(clean_part)
     merged_aliases = ", ".join(alias_list)
 
+    merged_real_name = (target_real_name or "").strip() or (source_real_name or "").strip()
     merged_cut = 1 if (source_cut or target_cut) else 0
     cursor.execute(
-        "UPDATE guests SET aliases = ?, is_cut_off = ? WHERE id = ?",
-        (merged_aliases, merged_cut, target_id),
+        "UPDATE guests SET aliases = ?, is_cut_off = ?, real_name = ? WHERE id = ?",
+        (merged_aliases, merged_cut, merged_real_name, target_id),
     )
     cursor.execute("DELETE FROM guests WHERE id = ?", (source_id,))
 

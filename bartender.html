@@ -320,11 +320,12 @@
 
                 <!-- Search, Filter & Sort -->
                 <div class="flex flex-wrap items-center gap-2 justify-end">
-                    <input type="text" id="guest-search-input" oninput="renderGuestList()" placeholder="Search name, alias, IP..." class="bg-gray-900 text-white px-3 py-2 rounded-xl text-sm border border-gray-600 focus:outline-none focus:border-blue-500 w-48 sm:w-56">
+                    <input type="text" id="guest-search-input" oninput="renderGuestList()" placeholder="Search nickname, real name, IP..." class="bg-gray-900 text-white px-3 py-2 rounded-xl text-sm border border-gray-600 focus:outline-none focus:border-blue-500 w-52 sm:w-60">
                     <select id="guest-filter-select" onchange="renderGuestList()" class="bg-gray-900 text-white px-3 py-2 rounded-xl text-sm border border-gray-600 font-bold focus:outline-none focus:border-blue-500 cursor-pointer">
                         <option value="ALL">All Guests</option>
                         <option value="TONIGHT">🟢 Here Tonight</option>
                         <option value="DUPLICATES">⚠️ Potential Duplicates</option>
+                        <option value="NO_REAL_NAME">❓ Missing Real Name</option>
                         <option value="MULTI_DEVICE">🔗 Linked Multi-Device</option>
                         <option value="CUT_OFF">🚫 Cut Off</option>
                     </select>
@@ -733,6 +734,36 @@
                 <button type="button" onclick="closeMergeGuestModal()" class="bg-gray-800 hover:bg-gray-700 text-gray-200 px-4 py-2.5 rounded-xl text-sm font-bold border border-gray-700 transition">Cancel</button>
                 <button id="merge-guest-submit-btn" type="button" onclick="submitMergeGuest()" class="flex-1 bg-indigo-600 hover:bg-indigo-500 text-white px-5 py-2.5 rounded-xl text-sm font-black transition shadow-lg">🔀 Merge Guests</button>
             </div>
+        </div>
+    </div>
+
+    <!-- EDIT GUEST PROFILE MODAL (NICKNAME + REAL NAME) -->
+    <div id="edit-guest-modal" class="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4" onclick="if(event.target === this) closeEditGuestModal()">
+        <div class="bg-gray-900 border border-blue-600/70 rounded-2xl w-full max-w-md shadow-2xl overflow-hidden flex flex-col">
+            <div class="px-5 py-4 border-b border-gray-800 bg-gradient-to-r from-blue-950/80 to-gray-900 flex items-center justify-between">
+                <div>
+                    <h3 class="text-lg font-black text-blue-300">✏️ Edit Guest Profile</h3>
+                    <p class="text-xs text-gray-400">Nickname shows on the TV; Real Name shows only on the Bartender panel</p>
+                </div>
+                <button type="button" onclick="closeEditGuestModal()" class="text-gray-400 hover:text-white text-xl font-bold px-2">✕</button>
+            </div>
+
+            <form onsubmit="submitEditGuest(event)" class="p-5 space-y-4">
+                <div>
+                    <label for="edit-guest-nickname" class="block text-xs font-bold uppercase tracking-wider text-gray-400 mb-1.5">Nickname (TV &amp; Awards)</label>
+                    <input type="text" id="edit-guest-nickname" maxlength="40" required class="w-full bg-gray-800 text-white text-sm rounded-xl px-3.5 py-2.5 border border-gray-600 focus:outline-none focus:border-blue-400 font-semibold">
+                </div>
+
+                <div>
+                    <label for="edit-guest-realname" class="block text-xs font-bold uppercase tracking-wider text-gray-400 mb-1.5">Real Name (Bartender Only)</label>
+                    <input type="text" id="edit-guest-realname" maxlength="50" placeholder="e.g. Dave Smith" class="w-full bg-gray-800 text-white text-sm rounded-xl px-3.5 py-2.5 border border-gray-600 focus:outline-none focus:border-cyan-400 font-semibold">
+                </div>
+
+                <div class="flex gap-2 pt-1">
+                    <button type="button" onclick="closeEditGuestModal()" class="bg-gray-800 hover:bg-gray-700 text-gray-200 px-4 py-2.5 rounded-xl text-sm font-bold border border-gray-700 transition">Cancel</button>
+                    <button id="edit-guest-submit-btn" type="submit" class="flex-1 bg-blue-600 hover:bg-blue-500 text-white px-5 py-2.5 rounded-xl text-sm font-black transition shadow-lg">Save Profile</button>
+                </div>
+            </form>
         </div>
     </div>
 
@@ -1501,17 +1532,28 @@
                 queue.innerHTML = orders.map(order => {
                     let noteHtml = order.note ? `<div class="text-sm font-bold text-yellow-300 bg-yellow-900/40 p-2 rounded mt-2 border border-yellow-700/50 shadow-inner">💬 ${escapeHtml(order.note)}</div>` : '';
                     if (order.is_round) {
-                        let chips = (order.recipients || []).map(name => `<span class="text-xs font-bold bg-amber-900/60 text-amber-200 border border-amber-700/70 px-2 py-0.5 rounded-full">${escapeHtml(name)}</span>`);
+                        const recipSource = (order.recipient_details && order.recipient_details.length)
+                            ? order.recipient_details
+                            : (order.recipients || []).map(n => ({ name: n, real_name: '' }));
+                        let chips = recipSource.map(r => {
+                            const showReal = r.real_name && r.real_name.trim().toLowerCase() !== (r.name || '').trim().toLowerCase();
+                            const label = showReal ? `${r.name} (${r.real_name})` : r.name;
+                            return `<span class="text-xs font-bold bg-amber-900/60 text-amber-200 border border-amber-700/70 px-2 py-0.5 rounded-full">${escapeHtml(label)}</span>`;
+                        });
                         if (order.extra_count > 0) {
                             chips.push(`<span class="text-xs font-bold bg-gray-900 text-gray-300 border border-gray-600 px-2 py-0.5 rounded-full">+${order.extra_count} Extra</span>`);
                         }
+                        const callerReal = (order.ordered_by_real_name || '').trim();
+                        const callerRealTag = (callerReal && callerReal.toLowerCase() !== (order.ordered_by || '').trim().toLowerCase())
+                            ? ` <span class="text-cyan-300 font-semibold">(${escapeHtml(callerReal)})</span>`
+                            : '';
                         let ridSafe = escapeHtml(order.round_id);
                         return `
                             <div class="bg-gray-800/95 p-4 rounded-xl border-l-[6px] border-amber-500 border border-amber-700/50 shadow-lg flex flex-col">
                                 <div class="flex justify-between items-start mb-2">
                                     <div>
                                         <span class="inline-block text-xs font-black uppercase tracking-wider bg-amber-600/30 text-amber-300 border border-amber-500/70 px-2 py-0.5 rounded-md mb-1">🥃 ROUND OF ${order.round_count}</span>
-                                        <div class="text-xs text-gray-400">Ordered by <span class="text-gray-200 font-bold">${escapeHtml(order.ordered_by)}</span></div>
+                                        <div class="text-xs text-gray-400">Ordered by <span class="text-gray-200 font-bold">${escapeHtml(order.ordered_by)}</span>${callerRealTag}</div>
                                     </div>
                                     <div class="text-right">
                                         <span class="text-xs text-gray-400 block">${escapeHtml(order.time)}</span>
@@ -1528,11 +1570,19 @@
                             </div>
                         `;
                     }
+                    const realName = (order.guest_real_name || '').trim();
+                    const showRealBadge = realName && realName.toLowerCase() !== (order.guest_name || '').trim().toLowerCase();
+                    const realBadgeHtml = showRealBadge
+                        ? `<div class="text-xs font-bold text-cyan-300 mt-0.5">👤 ${escapeHtml(realName)}</div>`
+                        : '';
                     return `
                         <div class="bg-gray-800 p-4 rounded-xl border-l-[6px] border-blue-500 shadow flex flex-col">
                             <div class="flex justify-between items-start mb-2">
-                                <h2 class="text-lg font-bold text-white">${escapeHtml(order.guest_name)}</h2>
-                                <div class="text-right">
+                                <div>
+                                    <h2 class="text-lg font-bold text-white leading-tight">${escapeHtml(order.guest_name)}</h2>
+                                    ${realBadgeHtml}
+                                </div>
+                                <div class="text-right shrink-0 ml-2">
                                     <span class="text-xs text-gray-400 block">${escapeHtml(order.time)}</span>
                                     <span class="order-timer text-sm font-bold text-gray-400 mt-0.5 block" data-time="${escapeHtml(order.raw_time)}">Wait: 0m 00s</span>
                                 </div>
@@ -1567,15 +1617,21 @@
                     history.innerHTML = '<p class="text-gray-500 italic text-base">No orders found.</p>';
                     return;
                 }
-                history.innerHTML = orders.map(order => `
-                    <div class="bg-gray-800 p-3 rounded-lg flex justify-between items-center shadow-sm">
-                        <div>
-                            <p class="font-bold text-base text-gray-200">${escapeHtml(order.guest_name)}</p>
-                            <p class="text-sm text-blue-300">${escapeHtml(order.item_name)}</p>
+                history.innerHTML = orders.map(order => {
+                    const realName = (order.guest_real_name || '').trim();
+                    const realSuffix = (realName && realName.toLowerCase() !== (order.guest_name || '').trim().toLowerCase())
+                        ? ` <span class="text-xs font-semibold text-cyan-300/90">(${escapeHtml(realName)})</span>`
+                        : '';
+                    return `
+                        <div class="bg-gray-800 p-3 rounded-lg flex justify-between items-center shadow-sm">
+                            <div class="min-w-0 pr-2">
+                                <p class="font-bold text-base text-gray-200 truncate">${escapeHtml(order.guest_name)}${realSuffix}</p>
+                                <p class="text-sm text-blue-300 truncate">${escapeHtml(order.item_name)}</p>
+                            </div>
+                            <span class="text-sm text-gray-400 shrink-0">${escapeHtml(order.time)}</span>
                         </div>
-                        <span class="text-sm text-gray-400">${escapeHtml(order.time)}</span>
-                    </div>
-                `).join('');
+                    `;
+                }).join('');
             }).catch(() => {});
 
             loadGuests(force);
@@ -2804,20 +2860,66 @@
             .catch(err => alert(err.message || 'Error logging past keg'));
         }
 
-        function editGuestNameByIdx(idx) {
+        let editingGuestDeviceId = null;
+        let editGuestSubmitting = false;
+
+        function editGuestNameByIdx(idx, focusRealName = false) {
             const g = guestsCache[idx];
-            if (g) editGuestName(g.device_id, g.name);
+            if (g) openEditGuestModal(g.device_id, g.name, g.real_name || '', focusRealName);
         }
 
-        function editGuestName(deviceId, oldName) {
-            let newName = prompt("Edit guest name:", oldName);
-            if (newName && newName.trim() !== "" && newName !== oldName) {
-                fetch(`/api/guest/${encodeURIComponent(deviceId)}/name`, {
-                    method: 'PUT',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ new_name: newName.trim() })
-                }).then(() => loadDashboardData(true));
+        function openEditGuestModal(deviceId, nickname, realName = '', focusRealName = false) {
+            editingGuestDeviceId = deviceId;
+            editGuestSubmitting = false;
+            const nickEl = document.getElementById('edit-guest-nickname');
+            const realEl = document.getElementById('edit-guest-realname');
+            const btn = document.getElementById('edit-guest-submit-btn');
+            nickEl.value = nickname || '';
+            realEl.value = realName || '';
+            btn.disabled = false;
+            btn.textContent = 'Save Profile';
+            document.getElementById('edit-guest-modal').classList.remove('hidden');
+            setTimeout(() => {
+                if (focusRealName) realEl.focus();
+                else nickEl.focus();
+            }, 30);
+        }
+
+        function closeEditGuestModal() {
+            editingGuestDeviceId = null;
+            editGuestSubmitting = false;
+            document.getElementById('edit-guest-modal').classList.add('hidden');
+        }
+
+        function submitEditGuest(e) {
+            if (e) e.preventDefault();
+            if (!editingGuestDeviceId || editGuestSubmitting) return;
+            const newNick = document.getElementById('edit-guest-nickname').value.trim();
+            const newReal = document.getElementById('edit-guest-realname').value.trim();
+            if (!newNick) {
+                alert('Nickname cannot be empty.');
+                return;
             }
+            editGuestSubmitting = true;
+            const btn = document.getElementById('edit-guest-submit-btn');
+            btn.disabled = true;
+            btn.textContent = 'Saving...';
+
+            fetch(`/api/guest/${encodeURIComponent(editingGuestDeviceId)}/name`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ new_name: newNick, real_name: newReal })
+            })
+            .then(() => {
+                closeEditGuestModal();
+                loadDashboardData(true);
+            })
+            .catch(() => {
+                editGuestSubmitting = false;
+                btn.disabled = false;
+                btn.textContent = 'Save Profile';
+                alert('Error updating guest profile');
+            });
         }
 
         function viewGuestHistoryByIdx(idx) {
@@ -2861,11 +2963,13 @@
             const srcDrinks = Number(src.order_count || 0);
             const srcDevices = Number(src.device_count || 1);
             const srcDevShort = _formatGuestDeviceShort(src.ua);
+            const srcRealTag = src.real_name ? `<div class="text-xs font-bold text-cyan-300 mt-0.5">👤 ${escapeHtml(src.real_name)}</div>` : '';
             document.getElementById('merge-source-summary').innerHTML = `
                 <div class="flex items-center justify-between gap-2">
                     <span class="font-black text-base text-white truncate">${escapeHtml(src.name)}</span>
                     <span class="text-xs font-bold text-amber-300 shrink-0">${srcDrinks} ${srcDrinks === 1 ? 'drink' : 'drinks'}</span>
                 </div>
+                ${srcRealTag}
                 <div class="text-[11px] text-gray-400 mt-1 flex items-center gap-2 flex-wrap">
                     <span class="text-blue-400">${escapeHtml(src.ip || 'Local')}</span>
                     <span>• ${escapeHtml(srcDevShort)}</span>
@@ -2874,9 +2978,10 @@
             `;
 
             const srcLower = (src.name || '').trim().toLowerCase();
+            const srcRealLower = (src.real_name || '').trim().toLowerCase();
             const sortedOthers = [...others].sort((a, b) => {
-                const aSame = (a.name || '').trim().toLowerCase() === srcLower ? 0 : 1;
-                const bSame = (b.name || '').trim().toLowerCase() === srcLower ? 0 : 1;
+                const aSame = ((a.name || '').trim().toLowerCase() === srcLower || (srcRealLower && (a.real_name || '').trim().toLowerCase() === srcRealLower)) ? 0 : 1;
+                const bSame = ((b.name || '').trim().toLowerCase() === srcLower || (srcRealLower && (b.real_name || '').trim().toLowerCase() === srcRealLower)) ? 0 : 1;
                 if (aSame !== bSame) return aSame - bSame;
                 const countDiff = (b.order_count || 0) - (a.order_count || 0);
                 if (aSame === 0 && countDiff !== 0) return countDiff;
@@ -2885,11 +2990,12 @@
 
             const sel = document.getElementById('merge-target-select');
             sel.innerHTML = sortedOthers.map(g => {
-                const isSame = (g.name || '').trim().toLowerCase() === srcLower;
+                const isSame = ((g.name || '').trim().toLowerCase() === srcLower || (srcRealLower && (g.real_name || '').trim().toLowerCase() === srcRealLower));
                 const drinks = Number(g.order_count || 0);
                 const devShort = _formatGuestDeviceShort(g.ua);
                 const prefix = isSame ? '⭐ ' : '';
-                const label = `${prefix}${g.name} (${drinks} ${drinks === 1 ? 'drink' : 'drinks'} • ${devShort})`;
+                const realPart = (g.real_name && g.real_name.trim().toLowerCase() !== (g.name || '').trim().toLowerCase()) ? ` [${g.real_name}]` : '';
+                const label = `${prefix}${g.name}${realPart} (${drinks} ${drinks === 1 ? 'drink' : 'drinks'} • ${devShort})`;
                 return `<option value="${escapeHtml(g.device_id)}">${escapeHtml(label)}</option>`;
             }).join('');
 
@@ -3053,6 +3159,8 @@
                 list = list.filter(({ g }) => Number(g.tonight_count || 0) > 0);
             } else if (filterVal === 'DUPLICATES') {
                 list = list.filter(({ g }) => dupeSet.has((g.name || '').trim().toLowerCase()));
+            } else if (filterVal === 'NO_REAL_NAME') {
+                list = list.filter(({ g }) => !(g.real_name || '').trim());
             } else if (filterVal === 'MULTI_DEVICE') {
                 list = list.filter(({ g }) => Number(g.device_count || 1) > 1);
             } else if (filterVal === 'CUT_OFF') {
@@ -3061,7 +3169,7 @@
 
             if (searchVal) {
                 list = list.filter(({ g }) => {
-                    const hay = `${g.name || ''} ${g.aliases || ''} ${g.ip || ''} ${g.ua || ''}`.toLowerCase();
+                    const hay = `${g.name || ''} ${g.real_name || ''} ${g.aliases || ''} ${g.ip || ''} ${g.ua || ''}`.toLowerCase();
                     return hay.includes(searchVal);
                 });
             }
@@ -3105,7 +3213,11 @@
                 const orderCount = Number(g.order_count || 0);
                 const tonightCount = Number(g.tonight_count || 0);
                 const deviceCount = Number(g.device_count || 1);
+                const realName = (g.real_name || '').trim();
 
+                const realNameBadge = realName
+                    ? `<span class="bg-cyan-950/80 text-cyan-300 border border-cyan-700/70 px-1.5 py-0.5 rounded text-[11px] font-bold">👤 ${escapeHtml(realName)}</span>`
+                    : `<span class="text-[10px] italic text-gray-500 border border-dashed border-gray-700 px-1.5 py-0.5 rounded">No real name</span>`;
                 const tonightBadge = tonightCount > 0
                     ? `<span class="bg-emerald-950/80 text-emerald-300 border border-emerald-700/70 px-1.5 py-0.5 rounded text-[10px] font-bold">🟢 ${tonightCount} tonight</span>`
                     : '';
@@ -3127,6 +3239,7 @@
                         <button onclick="viewGuestHistoryByIdx(${idx})" class="flex-1 text-left pl-4 pr-3 py-2.5 truncate min-w-0">
                             <div class="flex items-center gap-2 flex-wrap">
                                 <span class="font-bold text-lg text-gray-100 truncate">${escapeHtml(g.name)}</span>
+                                ${realNameBadge}
                                 ${tonightBadge}
                                 <span class="bg-gray-900/80 text-amber-300/90 border border-gray-700 px-1.5 py-0.5 rounded text-[10px] font-bold">${orderCount} ${orderCount === 1 ? 'drink' : 'drinks'}</span>
                                 ${linkedBadge}
@@ -3141,7 +3254,7 @@
                             </div>
                         </button>
                         <div class="flex shrink-0">
-                            <button onclick="editGuestNameByIdx(${idx})" class="px-3 py-3 text-sm font-bold bg-gray-900 hover:bg-gray-700 border-l border-gray-700 transition text-blue-400" title="Edit Name">✏️</button>
+                            <button onclick="editGuestNameByIdx(${idx})" class="px-3 py-3 text-sm font-bold bg-gray-900 hover:bg-gray-700 border-l border-gray-700 transition text-blue-400" title="Edit Nickname / Real Name">✏️</button>
                             ${mergeBtn}
                             <button onclick="toggleCutoffByIdx(${idx})" class="px-3 py-3 text-[11px] uppercase tracking-wider font-bold border-l border-r border-gray-700 transition ${cutoffBtnClass}" title="Toggle Cutoff">${cutoffText}</button>
                             <button onclick="deleteGuestByIdx(${idx})" class="text-red-400 hover:text-red-300 px-3 py-3 text-sm font-bold bg-gray-900 hover:bg-gray-700 transition" title="Delete Guest">✕</button>
@@ -3201,8 +3314,13 @@
             fetch(url).then(res => res.json()).then(data => {
                 if (currentGuestDeviceId !== deviceId) return;
 
+                const resolvedRealName = (data.real_name || (gObj && gObj.real_name) || '').trim();
+                const realNameRow = resolvedRealName
+                    ? `<div class="text-sm font-bold text-cyan-300 mt-0.5 truncate">👤 ${escapeHtml(resolvedRealName)}</div>`
+                    : (cacheIdx >= 0 ? `<button type="button" onclick="editGuestNameByIdx(${cacheIdx}, true)" class="text-xs font-bold text-cyan-400 hover:text-cyan-300 mt-0.5 underline decoration-dashed">+ Add Real Name</button>` : '');
+
                 const headerBtns = cacheIdx >= 0 ? `
-                    <button onclick="editGuestNameByIdx(${cacheIdx})" class="bg-gray-800 hover:bg-gray-700 text-blue-400 border border-gray-700 px-2.5 py-1 rounded-lg text-xs font-bold transition" title="Edit Name">✏️ Rename</button>
+                    <button onclick="editGuestNameByIdx(${cacheIdx})" class="bg-gray-800 hover:bg-gray-700 text-blue-400 border border-gray-700 px-2.5 py-1 rounded-lg text-xs font-bold transition" title="Edit Nickname / Real Name">✏️ Edit</button>
                     ${guestsCache.length > 1 ? `<button onclick="openMergeGuestModalByIdx(${cacheIdx})" class="bg-indigo-900/70 hover:bg-indigo-700 text-indigo-200 border border-indigo-600/70 px-2.5 py-1 rounded-lg text-xs font-bold transition" title="Merge into another guest">🔀 Merge</button>` : ''}
                 ` : '';
 
@@ -3210,6 +3328,7 @@
                     <div class="flex items-start justify-between gap-2 pb-3 mb-3 border-b border-gray-800 shrink-0">
                         <div class="min-w-0">
                             <h3 class="text-xl font-black text-white truncate">${escapeHtml(data.guest_name || name)}</h3>
+                            ${realNameRow}
                             ${aliasesLine}
                         </div>
                         <div class="flex items-center gap-1.5 shrink-0">
@@ -3498,6 +3617,7 @@
                 if (pastKegModalOpen) closeLogPastKegModal();
                 if (btRoundModalOpen) closeBartenderRoundModal();
                 if (mergeSourceGuest !== null) closeMergeGuestModal();
+                if (editingGuestDeviceId !== null) closeEditGuestModal();
             }
         });
 
