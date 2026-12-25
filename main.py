@@ -424,6 +424,7 @@ class OrderRequest(BaseModel):
     guest_name: str
     device_id: str
     menu_id: Optional[int] = None
+    addon_menu_id: Optional[int] = None
     custom_item: Optional[str] = None
     order_note: Optional[str] = None
     custom_abv: Optional[str] = None
@@ -1709,10 +1710,11 @@ def place_order(order: OrderRequest, request: Request):
             conn.close()
             return {"status": "error", "message": "Access denied. Your network has been permanently blocked."}
 
-    # Check if a menu item is archived or already out of stock before placing order
+    # Check if primary menu item (and optional add-on shot/drink) are available and in stock
     snap_name = None
     snap_abv = None
     snap_cal = None
+    primary_pours = None
     if order.menu_id is not None:
         cursor.execute(
             "SELECT item_name, current_pours, abv, calories, COALESCE(is_archived, 0) FROM menu WHERE id = ?",
@@ -1728,11 +1730,63 @@ def place_order(order: OrderRequest, request: Request):
         if m_row[1] is not None and m_row[1] <= 0:
             conn.close()
             return {"status": "error", "message": f"Sorry, {m_row[0]} just sold out!"}
-        snap_name, _, snap_abv, snap_cal, _ = m_row
+        snap_name, primary_pours, snap_abv, snap_cal, _ = m_row
+
+    addon_snap_name = None
+    addon_snap_abv = None
+    addon_snap_cal = None
+    addon_pours = None
+    if order.addon_menu_id is not None:
+        cursor.execute(
+            "SELECT item_name, current_pours, abv, calories, COALESCE(is_archived, 0) FROM menu WHERE id = ?",
+            (order.addon_menu_id,),
+        )
+        a_row = cursor.fetchone()
+        if not a_row:
+            conn.close()
+            return {"status": "error", "message": "That add-on drink is no longer on the menu."}
+        if a_row[4]:
+            conn.close()
+            return {"status": "error", "message": f"Sorry, {a_row[0]} is currently off the menu!"}
+        needed = 2 if (order.menu_id is not None and order.addon_menu_id == order.menu_id) else 1
+        if a_row[1] is not None and a_row[1] < needed:
+            conn.close()
+            msg = (
+                f"Sorry, only {a_row[1]} {a_row[0]} left in stock!"
+                if a_row[1] > 0
+                else f"Sorry, {a_row[0]} just sold out!"
+            )
+            return {"status": "error", "message": msg}
+        addon_snap_name, addon_pours, addon_snap_abv, addon_snap_cal, _ = a_row
+
+    # Guard against overselling the last unit(s) of a tracked drink while pending orders are in the queue
+    if order.menu_id is not None and primary_pours is not None:
+        cursor.execute(
+            "SELECT COUNT(id) FROM orders WHERE menu_id = ? AND status = 'pending'",
+            (order.menu_id,),
+        )
+        pending_same = cursor.fetchone()[0] or 0
+        adding_same = 2 if order.addon_menu_id == order.menu_id else 1
+        if pending_same + adding_same > primary_pours:
+            conn.close()
+            return {"status": "error", "message": f"Sorry, the last {snap_name} is already spoken for!"}
+
+    if order.addon_menu_id is not None and order.addon_menu_id != order.menu_id and addon_pours is not None:
+        cursor.execute(
+            "SELECT COUNT(id) FROM orders WHERE menu_id = ? AND status = 'pending'",
+            (order.addon_menu_id,),
+        )
+        pending_addon = cursor.fetchone()[0] or 0
+        if pending_addon + 1 > addon_pours:
+            conn.close()
+            return {"status": "error", "message": f"Sorry, the last {addon_snap_name} is already spoken for!"}
 
     # Match strictly by unique device_id so two guests with the same name never hijack each other's tabs
     cursor.execute("SELECT id, is_cut_off FROM guests WHERE device_id = ?", (clean_device,))
     guest = cursor.fetchone()
+
+    max_pending_orders = 2
+    requested_count = 2 if order.addon_menu_id is not None else 1
 
     if not guest:
         cursor.execute(
@@ -1751,10 +1805,16 @@ def place_order(order: OrderRequest, request: Request):
             conn.close()
             return {"status": "error", "message": "The bartender has cut you off for the evening. 🚰"}
 
-        cursor.execute("SELECT id FROM orders WHERE guest_id = ? AND status = 'pending'", (guest_id,))
-        if cursor.fetchone():
+        cursor.execute("SELECT COUNT(id) FROM orders WHERE guest_id = ? AND status = 'pending'", (guest_id,))
+        pending_count = cursor.fetchone()[0] or 0
+        if pending_count + requested_count > max_pending_orders:
             conn.close()
-            return {"status": "error", "message": "Slow down! The bartender is still making your last drink."}
+            if pending_count >= max_pending_orders:
+                return {"status": "error", "message": "Slow down! You already have 2 drinks waiting with the bartender."}
+            return {
+                "status": "error",
+                "message": "You already have 1 drink waiting — order 1 more drink, or wait until it's served to order a combo.",
+            }
 
     cursor.execute(
         "INSERT INTO orders (guest_id, menu_id, custom_item, order_note, custom_abv, custom_calories, "
@@ -1772,9 +1832,28 @@ def place_order(order: OrderRequest, request: Request):
             snap_cal,
         ),
     )
+
+    if order.addon_menu_id is not None:
+        cursor.execute(
+            "INSERT INTO orders (guest_id, menu_id, custom_item, order_note, custom_abv, custom_calories, "
+            "item_name_snapshot, abv_snapshot, calories_snapshot) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                guest_id,
+                order.addon_menu_id,
+                None,
+                None,
+                None,
+                None,
+                addon_snap_name,
+                addon_snap_abv,
+                addon_snap_cal,
+            ),
+        )
+
     conn.commit()
     conn.close()
-    return {"status": "success", "message": "Order received!"}
+    return {"status": "success", "message": "Combo order received!" if order.addon_menu_id is not None else "Order received!"}
 
 
 @app.get("/api/orders/active")

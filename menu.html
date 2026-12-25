@@ -357,10 +357,10 @@
                     let savedInputs = {};
                     let openContainers = [];
                     if (menuEl) {
-                        menuEl.querySelectorAll('input[type="text"]').forEach(inp => {
+                        menuEl.querySelectorAll('input[type="text"], select[id^="shot-select-"]').forEach(inp => {
                             if (inp.id && inp.value) savedInputs[inp.id] = inp.value;
                         });
-                        menuEl.querySelectorAll('[id^="note-container-"], #custom-form').forEach(div => {
+                        menuEl.querySelectorAll('[id^="note-container-"], [id^="shot-container-"], #custom-form').forEach(div => {
                             if (!div.classList.contains('hidden')) openContainers.push(div.id);
                         });
                     }
@@ -375,10 +375,57 @@
                     });
                     Object.keys(savedInputs).forEach(id => {
                         let el = document.getElementById(id);
-                        if (el) el.value = savedInputs[id];
+                        if (el) {
+                            el.value = savedInputs[id];
+                            if (id.startsWith('shot-select-')) {
+                                updateOrderBtnLabel(id.replace('shot-select-', ''));
+                            }
+                        }
                     });
                 });
             });
+        }
+
+        function getAvailableShots() {
+            return menuData
+                .filter(d => {
+                    const isShot = (d.category === 'Shot' || d.category === 'Liquor' || d.container === 'Liquor');
+                    const inStock = (d.current_pours === null || d.current_pours === undefined || d.current_pours > 0);
+                    return isShot && inStock;
+                })
+                .sort((a, b) => {
+                    const aShot = a.category === 'Shot' ? 0 : 1;
+                    const bShot = b.category === 'Shot' ? 0 : 1;
+                    if (aShot !== bShot) return aShot - bShot;
+                    return (a.item_name || '').localeCompare(b.item_name || '');
+                });
+        }
+
+        function toggleShotPicker(noteSuffix) {
+            const box = document.getElementById('shot-container-' + noteSuffix);
+            const sel = document.getElementById('shot-select-' + noteSuffix);
+            if (!box || !sel) return;
+            const willOpen = box.classList.contains('hidden');
+            box.classList.toggle('hidden');
+            if (!willOpen) {
+                sel.value = '';
+                updateOrderBtnLabel(noteSuffix);
+            } else {
+                sel.focus();
+            }
+        }
+
+        function updateOrderBtnLabel(noteSuffix) {
+            const sel = document.getElementById('shot-select-' + noteSuffix);
+            const btn = document.getElementById('order-btn-' + noteSuffix);
+            if (!sel || !btn) return;
+            if (sel.value) {
+                btn.innerText = 'Order Combo';
+                btn.className = 'bg-amber-600 hover:bg-amber-500 text-white px-3.5 py-2 rounded-lg font-bold transition active:scale-95 shrink-0 self-center shadow text-sm';
+            } else {
+                btn.innerText = 'Order';
+                btn.className = 'bg-blue-600 hover:bg-blue-500 text-white px-4 py-2 rounded-lg font-semibold transition active:scale-95 shrink-0 self-center shadow';
+            }
         }
 
         function generateDrinkHtml(drink, isSpecialSection = false) {
@@ -409,6 +456,7 @@
             }
 
             let isPctTracked = (drink.container === 'Liquor' || drink.category === 'Wine' || drink.category === 'Liquor' || drink.category === 'Shot');
+            let isShotOrLiquor = (drink.category === 'Shot' || drink.category === 'Liquor' || drink.container === 'Liquor');
             let hasPours = (drink.current_pours !== null && drink.current_pours !== undefined);
             let isSoldOut = hasPours && drink.current_pours === 0;
             let isClosed = (barStatus === 'closed');
@@ -456,15 +504,38 @@
             } else if (isClosed) {
                 orderBtnHtml = `<button disabled class="bg-gray-800 text-gray-500 px-4 py-2 rounded-lg font-semibold cursor-not-allowed shrink-0 self-center border border-gray-700">Closed</button>`;
             } else {
-                orderBtnHtml = `<button onclick="placeOrder(${drink.id}, '${noteSuffix}')" class="bg-blue-600 hover:bg-blue-500 text-white px-4 py-2 rounded-lg font-semibold transition active:scale-95 shrink-0 self-center shadow">Order</button>`;
+                orderBtnHtml = `<button id="order-btn-${noteSuffix}" onclick="placeOrder(${drink.id}, '${noteSuffix}')" class="bg-blue-600 hover:bg-blue-500 text-white px-4 py-2 rounded-lg font-semibold transition active:scale-95 shrink-0 self-center shadow">Order</button>`;
             }
+
+            let availableShots = (!isSoldOut && !isClosed && !isShotOrLiquor) ? getAvailableShots() : [];
+            let shotToggleBtn = availableShots.length > 0
+                ? `<button type="button" onclick="toggleShotPicker('${noteSuffix}')" class="text-[11px] font-bold text-amber-300 hover:text-amber-200 bg-amber-950/60 border border-amber-700/70 px-2 py-0.5 rounded-full transition">🥃 + Add a shot</button>`
+                : '';
+
+            let shotOptionsHtml = availableShots.map(s => {
+                const abvSuffix = s.abv ? ` (${escapeHtml(s.abv)})` : '';
+                return `<option value="${s.id}">🥃 ${escapeHtml(s.item_name)}${abvSuffix}</option>`;
+            }).join('');
+
+            let shotBoxHtml = availableShots.length > 0 ? `
+                            <div id="shot-container-${noteSuffix}" class="hidden mt-1.5 flex items-center gap-1.5">
+                                <select id="shot-select-${noteSuffix}" onchange="updateOrderBtnLabel('${noteSuffix}')" class="flex-1 bg-gray-900/90 text-amber-200 text-xs font-semibold rounded-lg px-2 py-1.5 border border-amber-600/70 focus:outline-none focus:border-amber-400">
+                                    <option value="">— Pick a shot to pair —</option>
+                                    ${shotOptionsHtml}
+                                </select>
+                                <button type="button" onclick="toggleShotPicker('${noteSuffix}')" class="text-xs text-gray-400 hover:text-white px-1.5 py-1 rounded bg-gray-800 border border-gray-700" title="Remove shot">✕</button>
+                            </div>` : '';
 
             let noteBoxHtml = (!isSoldOut && !isClosed) ? `
                         <div class="mt-2">
-                            <button onclick="document.getElementById('note-container-${noteSuffix}').classList.toggle('hidden')" class="text-[11px] text-gray-400 hover:text-white underline outline-none">Add note for bartender...</button>
+                            <div class="flex flex-wrap items-center gap-2.5">
+                                <button type="button" onclick="document.getElementById('note-container-${noteSuffix}').classList.toggle('hidden')" class="text-[11px] text-gray-400 hover:text-white underline outline-none">Add note for bartender...</button>
+                                ${shotToggleBtn}
+                            </div>
                             <div id="note-container-${noteSuffix}" class="hidden mt-1">
                                 <input type="text" id="note-input-${noteSuffix}" placeholder="e.g. Extra lime, light ice..." class="bg-gray-800/80 text-white text-xs rounded px-2 py-1.5 w-full border border-gray-600 focus:outline-none focus:border-blue-500">
                             </div>
+                            ${shotBoxHtml}
                         </div>` : '';
 
             return `
@@ -683,6 +754,8 @@
                         textStyle = 'text-gray-500 line-through';
                         let reason = order.reject_reason ? ` - ${escapeHtml(order.reject_reason)}` : '';
                         statusTag = `<span class="text-red-400 text-xs font-bold ml-2">(Rejected${reason})</span>`;
+                    } else if (order.status === 'pending') {
+                        statusTag = `<span class="text-amber-300 text-xs font-bold ml-2 animate-pulse">(⏳ Making)</span>`;
                     }
 
                     return `
@@ -716,7 +789,8 @@
 
                 document.querySelectorAll('input[type="text"]:not(#guest-code-input)').forEach(input => input.value = '');
                 document.querySelectorAll('input[type="number"]').forEach(input => input.value = '');
-                document.querySelectorAll('[id^="note-container-"]').forEach(div => div.classList.add('hidden'));
+                document.querySelectorAll('[id^="note-container-"], [id^="shot-container-"]').forEach(div => div.classList.add('hidden'));
+                document.querySelectorAll('select[id^="shot-select-"]').forEach(sel => sel.value = '');
 
                 let customForm = document.getElementById('custom-form');
                 if (customForm) customForm.classList.add('hidden');
@@ -734,17 +808,35 @@
             if (!verifyWaterCheck()) return;
 
             const drinkObj = menuData.find(d => d.id === menuId);
-            const itemName = drinkObj ? drinkObj.item_name : 'drink';
+            let itemName = drinkObj ? drinkObj.item_name : 'drink';
 
             let lookupId = noteSuffix || menuId;
             let noteInput = document.getElementById('note-input-' + lookupId);
             let orderNote = noteInput && noteInput.value.trim() !== "" ? noteInput.value.trim() : null;
+
+            let addonMenuId = null;
+            let shotBox = document.getElementById('shot-container-' + lookupId);
+            let shotSelect = document.getElementById('shot-select-' + lookupId);
+            if (shotBox && !shotBox.classList.contains('hidden') && shotSelect && shotSelect.value) {
+                addonMenuId = parseInt(shotSelect.value, 10);
+                const shotObj = menuData.find(d => d.id === addonMenuId);
+                if (shotObj) itemName = `${itemName} + ${shotObj.item_name} combo`;
+            }
+
             let activeCode = localStorage.getItem('bar_access_code') || '';
 
             fetch('/order', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ guest_name: guestName, menu_id: menuId, device_id: deviceId, custom_item: null, order_note: orderNote, access_code: activeCode })
+                body: JSON.stringify({
+                    guest_name: guestName,
+                    menu_id: menuId,
+                    addon_menu_id: addonMenuId,
+                    device_id: deviceId,
+                    custom_item: null,
+                    order_note: orderNote,
+                    access_code: activeCode
+                })
             }).then(res => res.json()).then(data => processResponse(data, itemName));
         }
 
