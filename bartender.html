@@ -653,6 +653,40 @@
         </div>
     </div>
 
+    <!-- MERGE DUPLICATE GUEST MODAL -->
+    <div id="merge-guest-modal" class="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4" onclick="if(event.target === this) closeMergeGuestModal()">
+        <div class="bg-gray-900 border border-indigo-600/70 rounded-2xl w-full max-w-md shadow-2xl overflow-hidden flex flex-col">
+            <div class="px-5 py-4 border-b border-gray-800 bg-gradient-to-r from-indigo-950/80 to-gray-900 flex items-center justify-between">
+                <div>
+                    <h3 class="text-lg font-black text-indigo-300">🔀 Merge Duplicate Guest</h3>
+                    <p class="text-xs text-gray-400">Combine order history &amp; permanently link both browsers</p>
+                </div>
+                <button type="button" onclick="closeMergeGuestModal()" class="text-gray-400 hover:text-white text-xl font-bold px-2">✕</button>
+            </div>
+
+            <div class="p-5 space-y-4">
+                <div>
+                    <label class="block text-xs font-bold uppercase tracking-wider text-gray-400 mb-1.5">Duplicate Profile (will be folded in)</label>
+                    <div id="merge-source-summary" class="bg-gray-800/90 border border-gray-700 rounded-xl px-3.5 py-2.5 text-sm text-gray-200"></div>
+                </div>
+
+                <div>
+                    <label for="merge-target-select" class="block text-xs font-bold uppercase tracking-wider text-gray-400 mb-1.5">Keep &amp; Merge Into</label>
+                    <select id="merge-target-select" class="w-full bg-gray-800 text-white text-sm rounded-xl px-3 py-2.5 border border-gray-600 focus:outline-none focus:border-indigo-400 font-semibold"></select>
+                </div>
+
+                <div class="bg-indigo-950/40 border border-indigo-700/50 rounded-xl p-3 text-xs text-indigo-200 leading-relaxed">
+                    All drink history, tabs, and awards from the duplicate profile will move to the kept guest, and <strong>both browsers/devices stay permanently linked</strong> so ordering from either one won't create another duplicate.
+                </div>
+            </div>
+
+            <div class="px-5 py-4 border-t border-gray-800 bg-gray-950/80 flex gap-2">
+                <button type="button" onclick="closeMergeGuestModal()" class="bg-gray-800 hover:bg-gray-700 text-gray-200 px-4 py-2.5 rounded-xl text-sm font-bold border border-gray-700 transition">Cancel</button>
+                <button id="merge-guest-submit-btn" type="button" onclick="submitMergeGuest()" class="flex-1 bg-indigo-600 hover:bg-indigo-500 text-white px-5 py-2.5 rounded-xl text-sm font-black transition shadow-lg">🔀 Merge Guests</button>
+            </div>
+        </div>
+    </div>
+
     <script>
         let knownOrderIds = [];
         let isSoundOn = false;
@@ -2743,6 +2777,120 @@
             if (g) deleteGuest(g.device_id, g.name);
         }
 
+        let mergeSourceGuest = null;
+        let mergeSubmitting = false;
+
+        function _formatGuestDeviceShort(ua) {
+            if (!ua) return 'Unknown Device';
+            if (ua.includes('iPhone') || ua.includes('iPad')) return '📱 iOS';
+            if (ua.includes('Android')) return '📱 Android';
+            if (ua.includes('Mac OS')) return '💻 Mac';
+            if (ua.includes('Windows')) return '💻 Windows';
+            return '🌐 ' + ua.substring(0, 15) + '...';
+        }
+
+        function openMergeGuestModalByIdx(idx) {
+            const src = guestsCache[idx];
+            if (!src) return;
+            const others = guestsCache.filter(g => g.device_id !== src.device_id);
+            if (others.length === 0) {
+                alert('Need at least two guests to merge.');
+                return;
+            }
+            mergeSourceGuest = src;
+            mergeSubmitting = false;
+
+            const srcDrinks = Number(src.order_count || 0);
+            const srcDevices = Number(src.device_count || 1);
+            const srcDevShort = _formatGuestDeviceShort(src.ua);
+            document.getElementById('merge-source-summary').innerHTML = `
+                <div class="flex items-center justify-between gap-2">
+                    <span class="font-black text-base text-white truncate">${escapeHtml(src.name)}</span>
+                    <span class="text-xs font-bold text-amber-300 shrink-0">${srcDrinks} ${srcDrinks === 1 ? 'drink' : 'drinks'}</span>
+                </div>
+                <div class="text-[11px] text-gray-400 mt-1 flex items-center gap-2 flex-wrap">
+                    <span class="text-blue-400">${escapeHtml(src.ip || 'Local')}</span>
+                    <span>• ${escapeHtml(srcDevShort)}</span>
+                    ${srcDevices > 1 ? `<span class="text-indigo-300 font-bold">• 🔗 ${srcDevices} devices</span>` : ''}
+                </div>
+            `;
+
+            const srcLower = (src.name || '').trim().toLowerCase();
+            const sortedOthers = [...others].sort((a, b) => {
+                const aSame = (a.name || '').trim().toLowerCase() === srcLower ? 0 : 1;
+                const bSame = (b.name || '').trim().toLowerCase() === srcLower ? 0 : 1;
+                if (aSame !== bSame) return aSame - bSame;
+                const countDiff = (b.order_count || 0) - (a.order_count || 0);
+                if (aSame === 0 && countDiff !== 0) return countDiff;
+                return (a.name || '').localeCompare(b.name || '');
+            });
+
+            const sel = document.getElementById('merge-target-select');
+            sel.innerHTML = sortedOthers.map(g => {
+                const isSame = (g.name || '').trim().toLowerCase() === srcLower;
+                const drinks = Number(g.order_count || 0);
+                const devShort = _formatGuestDeviceShort(g.ua);
+                const prefix = isSame ? '⭐ ' : '';
+                const label = `${prefix}${g.name} (${drinks} ${drinks === 1 ? 'drink' : 'drinks'} • ${devShort})`;
+                return `<option value="${escapeHtml(g.device_id)}">${escapeHtml(label)}</option>`;
+            }).join('');
+
+            const btn = document.getElementById('merge-guest-submit-btn');
+            btn.disabled = false;
+            btn.textContent = '🔀 Merge Guests';
+            document.getElementById('merge-guest-modal').classList.remove('hidden');
+        }
+
+        function closeMergeGuestModal() {
+            mergeSourceGuest = null;
+            mergeSubmitting = false;
+            document.getElementById('merge-guest-modal').classList.add('hidden');
+        }
+
+        function submitMergeGuest() {
+            if (!mergeSourceGuest || mergeSubmitting) return;
+            const targetDeviceId = document.getElementById('merge-target-select').value;
+            if (!targetDeviceId) return;
+
+            const targetGuest = guestsCache.find(g => g.device_id === targetDeviceId);
+            const targetLabel = targetGuest ? targetGuest.name : 'selected guest';
+            if (!confirm(`Merge "${mergeSourceGuest.name}" into "${targetLabel}"?\n\nAll drink history will combine and both browsers will permanently link to "${targetLabel}".`)) {
+                return;
+            }
+
+            mergeSubmitting = true;
+            const btn = document.getElementById('merge-guest-submit-btn');
+            btn.disabled = true;
+            btn.textContent = 'Merging...';
+
+            fetch('/api/guests/merge', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    source_device_id: mergeSourceGuest.device_id,
+                    target_device_id: targetDeviceId
+                })
+            })
+            .then(async res => {
+                if (!res.ok) {
+                    const err = await res.json().catch(() => ({}));
+                    throw new Error(err.detail || 'Failed to merge guests');
+                }
+                return res.json();
+            })
+            .then(data => {
+                closeMergeGuestModal();
+                loadDashboardData(true);
+                alert(`✅ Merged into ${data.target_name}! Moved ${data.merged_orders} ${data.merged_orders === 1 ? 'order' : 'orders'} and linked ${data.device_count} devices.`);
+            })
+            .catch(err => {
+                mergeSubmitting = false;
+                btn.disabled = false;
+                btn.textContent = '🔀 Merge Guests';
+                alert(err.message || 'Error merging guests');
+            });
+        }
+
         function loadGuests(force = false) {
             fetch('/api/guests').then(res => res.json()).then(data => {
                 const guests = data.guests || [];
@@ -2763,22 +2911,24 @@
                     let ipText = g.ip ? g.ip : 'Local';
                     let locText = g.loc && g.loc !== 'Local' ? g.loc : '';
                     let locBadge = locText ? `<span class="bg-gray-700 px-1.5 py-0.5 rounded text-[10px] ml-1 uppercase tracking-wider text-gray-300 border border-gray-600">${escapeHtml(locText)}</span>` : '';
-
-                    let deviceText = 'Unknown Device';
-                    if (g.ua) {
-                        if (g.ua.includes('iPhone') || g.ua.includes('iPad')) deviceText = '📱 iOS';
-                        else if (g.ua.includes('Android')) deviceText = '📱 Android';
-                        else if (g.ua.includes('Mac OS')) deviceText = '💻 Mac';
-                        else if (g.ua.includes('Windows')) deviceText = '💻 Windows';
-                        else deviceText = '🌐 ' + g.ua.substring(0, 15) + '...';
-                    }
+                    let deviceText = _formatGuestDeviceShort(g.ua);
+                    let orderCount = Number(g.order_count || 0);
+                    let deviceCount = Number(g.device_count || 1);
+                    let linkedBadge = deviceCount > 1
+                        ? `<span class="bg-indigo-900/70 text-indigo-300 border border-indigo-700/70 px-1.5 py-0.5 rounded text-[10px] font-bold">🔗 ${deviceCount} devices</span>`
+                        : '';
+                    let mergeBtn = guests.length > 1
+                        ? `<button onclick="openMergeGuestModalByIdx(${idx})" class="px-2.5 py-3 text-sm font-bold bg-gray-900 hover:bg-indigo-900/60 border-l border-gray-700 transition text-indigo-400" title="Merge duplicate guest into another">🔀</button>`
+                        : '';
 
                     return `
                         <div class="bg-gray-800 hover:bg-gray-700 rounded-xl flex justify-between items-center shadow-sm mb-2 transition overflow-hidden">
-                            <button onclick="viewGuestHistoryByIdx(${idx})" class="flex-1 text-left pl-4 pr-2 py-2 truncate">
-                                <div class="flex items-center">
-                                    <span class="font-bold text-lg text-gray-200">${escapeHtml(g.name)}</span>
-                                    <span class="text-gray-400 text-xs ml-2">View ➔</span>
+                            <button onclick="viewGuestHistoryByIdx(${idx})" class="flex-1 text-left pl-4 pr-2 py-2 truncate min-w-0">
+                                <div class="flex items-center gap-2 flex-wrap">
+                                    <span class="font-bold text-lg text-gray-200 truncate">${escapeHtml(g.name)}</span>
+                                    <span class="bg-gray-900/80 text-amber-300/90 border border-gray-700 px-1.5 py-0.5 rounded text-[10px] font-bold">${orderCount} ${orderCount === 1 ? 'drink' : 'drinks'}</span>
+                                    ${linkedBadge}
+                                    <span class="text-gray-400 text-xs">View ➔</span>
                                 </div>
                                 ${g.aliases ? `<div class="text-[11px] text-amber-400/90 italic truncate">Formerly: ${escapeHtml(g.aliases)}</div>` : ''}
                                 <div class="text-[11px] text-gray-400 flex items-center gap-1.5">
@@ -2788,9 +2938,10 @@
                                 </div>
                             </button>
                             <div class="flex shrink-0">
-                                <button onclick="editGuestNameByIdx(${idx})" class="px-3 py-3 text-sm font-bold bg-gray-900 hover:bg-gray-700 transition text-blue-400" title="Edit Name">✏️</button>
+                                <button onclick="editGuestNameByIdx(${idx})" class="px-2.5 py-3 text-sm font-bold bg-gray-900 hover:bg-gray-700 transition text-blue-400" title="Edit Name">✏️</button>
+                                ${mergeBtn}
                                 <button onclick="toggleCutoffByIdx(${idx})" class="px-3 py-3 text-[11px] uppercase tracking-wider font-bold border-l border-r border-gray-700 transition ${cutoffBtnClass}" title="Toggle Cutoff">${cutoffText}</button>
-                                <button onclick="deleteGuestByIdx(${idx})" class="text-red-400 hover:text-red-300 px-3 py-3 text-sm font-bold bg-gray-900 hover:bg-gray-700 transition" title="Delete Guest">✕</button>
+                                <button onclick="deleteGuestByIdx(${idx})" class="text-red-400 hover:text-red-300 px-2.5 py-3 text-sm font-bold bg-gray-900 hover:bg-gray-700 transition" title="Delete Guest">✕</button>
                             </div>
                         </div>
                     `;
@@ -3093,6 +3244,7 @@
                 if (swapKegItemId !== null) closeSwapKegModal();
                 if (pastKegModalOpen) closeLogPastKegModal();
                 if (btRoundModalOpen) closeBartenderRoundModal();
+                if (mergeSourceGuest !== null) closeMergeGuestModal();
             }
         });
 
