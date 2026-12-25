@@ -135,12 +135,36 @@
 
         <div id="menu-list" class="space-y-4"></div>
 
+        <!-- Unlocked Secret Stash Section -->
+        <div id="secret-menu-section" class="hidden mt-6 bg-gray-900/95 rounded-2xl shadow-[0_0_25px_rgba(16,185,129,0.22)] border-2 border-emerald-500/70 overflow-hidden">
+            <div class="flex items-center justify-between px-4 py-3.5 bg-gradient-to-r from-emerald-950/90 via-teal-950/80 to-gray-900 border-b border-emerald-700/60">
+                <div class="flex items-center gap-2.5">
+                    <span class="text-2xl">🌿</span>
+                    <div>
+                        <h2 class="text-lg font-black text-emerald-300 tracking-wide">The Secret Stash</h2>
+                        <p class="text-[11px] text-emerald-200/70">Off-the-record • stays off the TV</p>
+                    </div>
+                    <span id="secret-menu-count" class="bg-emerald-800 text-emerald-100 text-xs px-2.5 py-0.5 rounded-full font-bold">0</span>
+                </div>
+                <button type="button" onclick="lockSecretMenu()" class="text-xs font-bold text-emerald-200/80 hover:text-white bg-gray-900/80 hover:bg-gray-800 border border-emerald-700/60 px-2.5 py-1.5 rounded-lg transition">🔒 Hide</button>
+            </div>
+            <div id="secret-menu-list" class="p-4 space-y-4 bg-gray-950/60"></div>
+        </div>
+
         <div class="mt-10 bg-gray-800 p-5 rounded-xl shadow-lg border border-gray-700 themed-panel">
             <div class="flex justify-between items-center mb-4">
                 <h2 class="text-xl font-bold text-purple-400 themed-text-3">My Order History</h2>
                 <input type="date" id="history-date" onchange="loadMyHistory()" class="bg-gray-800 text-white rounded px-2 py-1 text-sm border border-gray-600 focus:outline-none">
             </div>
             <div id="my-history-list" class="space-y-2"></div>
+        </div>
+
+        <!-- Discreet Speakeasy Knock Footer (only shown when Secret Menu is enabled & stocked) -->
+        <div id="secret-footer-trigger" class="hidden mt-8 text-center">
+            <button type="button" onclick="openSecretKnockModal()" class="text-xs text-gray-500 hover:text-emerald-400/90 transition inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full hover:bg-gray-800/60">
+                <span class="opacity-70">🔒</span>
+                <span>Looking for something else?</span>
+            </button>
         </div>
     </div>
 
@@ -237,10 +261,38 @@
         </div>
     </div>
 
+    <!-- SPEAKEASY SECRET MENU KNOCK MODAL -->
+    <div id="secret-knock-modal" class="fixed inset-0 bg-black/85 backdrop-blur-sm z-[120] hidden flex items-center justify-center p-4" onclick="if(event.target === this) closeSecretKnockModal()">
+        <div class="bg-gray-900 border-2 border-emerald-600/70 rounded-2xl w-full max-w-sm shadow-[0_0_30px_rgba(16,185,129,0.25)] overflow-hidden flex flex-col">
+            <div class="px-5 py-4 border-b border-gray-800 bg-gradient-to-r from-emerald-950/90 to-gray-900 flex items-center justify-between">
+                <div>
+                    <h2 class="text-lg font-black text-emerald-300">🚪 The Back Room</h2>
+                    <p class="text-xs text-gray-400 mt-0.5">Speak the secret word to peek behind the curtain.</p>
+                </div>
+                <button type="button" onclick="closeSecretKnockModal()" class="text-gray-400 hover:text-white text-xl font-bold px-2">✕</button>
+            </div>
+            <form onsubmit="submitSecretKnock(event)" class="p-5 space-y-4">
+                <div>
+                    <label for="secret-knock-input" class="block text-xs font-bold uppercase tracking-wider text-emerald-300/90 mb-1.5">Secret Word</label>
+                    <input type="text" id="secret-knock-input" autocomplete="off" autocapitalize="off" placeholder="Enter the word..." class="w-full bg-gray-800 text-white text-center text-lg font-black tracking-widest rounded-xl px-4 py-3 border border-gray-600 focus:outline-none focus:border-emerald-400">
+                </div>
+                <div id="secret-knock-error" class="hidden text-xs text-red-400 font-bold bg-red-950/50 border border-red-700/60 rounded-lg px-3 py-2 text-center"></div>
+                <div class="flex gap-2">
+                    <button type="button" onclick="closeSecretKnockModal()" class="bg-gray-800 hover:bg-gray-700 text-gray-300 px-4 py-2.5 rounded-xl text-sm font-bold border border-gray-700 transition">Nevermind</button>
+                    <button id="secret-knock-submit-btn" type="submit" class="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white font-black text-base py-2.5 rounded-xl shadow-lg transition active:scale-[0.98]">🌿 Knock</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
     <script>
         // All state variables declared first to prevent Temporal Dead Zone ReferenceErrors
         let drinkCount = 0;
         let menuData = [];
+        let secretMenuItems = [];
+        let unlockedSecretCode = sessionStorage.getItem('bar_secret_code') || '';
+        let secretMenuEnabled = false;
+        let secretMenuHasItems = false;
         let specialsTitle = "🎄 Ugly Sweater Party Specials";
         let currentTeam = 'none';
         let barStatus = 'open';
@@ -518,7 +570,141 @@
             }
         }
 
+        function checkSecretMenuStatus(silent = false) {
+            fetch('/api/settings/secret_menu').then(r => r.json()).then(cfg => {
+                secretMenuEnabled = !!cfg.enabled;
+                secretMenuHasItems = !!cfg.has_items;
+                const trigger = document.getElementById('secret-footer-trigger');
+                if (trigger) {
+                    if (secretMenuEnabled && secretMenuHasItems && !unlockedSecretCode) {
+                        trigger.classList.remove('hidden');
+                    } else {
+                        trigger.classList.add('hidden');
+                    }
+                }
+                if (!secretMenuEnabled || !secretMenuHasItems) {
+                    if (unlockedSecretCode) {
+                        lockSecretMenu(true);
+                    }
+                    return;
+                }
+                if (unlockedSecretCode) {
+                    refreshSecretMenuItems(silent);
+                }
+            }).catch(() => {});
+        }
+
+        function refreshSecretMenuItems(silent = false) {
+            if (!unlockedSecretCode) return;
+            const secListEl = document.getElementById('secret-menu-list');
+            if (silent && secListEl && secListEl.contains(document.activeElement)) return;
+            fetch('/api/secret_menu/unlock', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ code: unlockedSecretCode })
+            }).then(r => r.json()).then(data => {
+                if (!data.valid) {
+                    lockSecretMenu(true);
+                    return;
+                }
+                const incoming = data.items || [];
+                if (silent && JSON.stringify(incoming) === JSON.stringify(secretMenuItems)) return;
+                secretMenuItems = incoming;
+                renderSecretMenu();
+            }).catch(() => {});
+        }
+
+        function openSecretKnockModal() {
+            const modal = document.getElementById('secret-knock-modal');
+            const inp = document.getElementById('secret-knock-input');
+            const err = document.getElementById('secret-knock-error');
+            err.classList.add('hidden');
+            inp.value = '';
+            modal.classList.remove('hidden');
+            setTimeout(() => inp.focus(), 40);
+        }
+
+        function closeSecretKnockModal() {
+            document.getElementById('secret-knock-modal').classList.add('hidden');
+        }
+
+        function submitSecretKnock(e) {
+            if (e) e.preventDefault();
+            const inp = document.getElementById('secret-knock-input');
+            const err = document.getElementById('secret-knock-error');
+            const btn = document.getElementById('secret-knock-submit-btn');
+            const code = inp.value.trim();
+            if (!code) {
+                err.textContent = 'Whisper the secret word first...';
+                err.classList.remove('hidden');
+                inp.focus();
+                return;
+            }
+            btn.disabled = true;
+            btn.textContent = 'Checking...';
+            fetch('/api/secret_menu/unlock', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ code })
+            }).then(r => r.json()).then(data => {
+                btn.disabled = false;
+                btn.textContent = '🌿 Knock';
+                if (!data.valid) {
+                    err.textContent = data.message || 'Wrong word. Nothing to see here...';
+                    err.classList.remove('hidden');
+                    inp.select();
+                    return;
+                }
+                unlockedSecretCode = code;
+                sessionStorage.setItem('bar_secret_code', code);
+                secretMenuItems = data.items || [];
+                closeSecretKnockModal();
+                const trigger = document.getElementById('secret-footer-trigger');
+                if (trigger) trigger.classList.add('hidden');
+                renderSecretMenu();
+                const secEl = document.getElementById('secret-menu-section');
+                if (secEl) secEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }).catch(() => {
+                btn.disabled = false;
+                btn.textContent = '🌿 Knock';
+                err.textContent = 'Could not check code. Try again.';
+                err.classList.remove('hidden');
+            });
+        }
+
+        function lockSecretMenu(fromServer = false) {
+            unlockedSecretCode = '';
+            secretMenuItems = [];
+            sessionStorage.removeItem('bar_secret_code');
+            const secEl = document.getElementById('secret-menu-section');
+            if (secEl) secEl.classList.add('hidden');
+            const trigger = document.getElementById('secret-footer-trigger');
+            if (trigger) {
+                if (secretMenuEnabled && secretMenuHasItems) trigger.classList.remove('hidden');
+                else trigger.classList.add('hidden');
+            }
+        }
+
+        function renderSecretMenu() {
+            const secEl = document.getElementById('secret-menu-section');
+            const listEl = document.getElementById('secret-menu-list');
+            const countEl = document.getElementById('secret-menu-count');
+            if (!secEl || !listEl) return;
+            if (!unlockedSecretCode || !secretMenuEnabled) {
+                secEl.classList.add('hidden');
+                return;
+            }
+            if (countEl) countEl.textContent = secretMenuItems.length;
+            if (secretMenuItems.length === 0) {
+                listEl.innerHTML = '<p class="text-sm text-emerald-200/70 italic text-center py-2">The stash is empty right now — check back later!</p>';
+            } else {
+                listEl.innerHTML = secretMenuItems.map(d => generateDrinkHtml(d, false, true)).join('');
+            }
+            secEl.classList.remove('hidden');
+        }
+
         function loadMenu(silent = false) {
+            checkSecretMenuStatus(silent);
             const menuEl = document.getElementById('menu-list');
             if (silent && menuEl && menuEl.contains(document.activeElement)) {
                 return;
@@ -608,13 +794,18 @@
             }
         }
 
-        function generateDrinkHtml(drink, isSpecialSection = false) {
+        function generateDrinkHtml(drink, isSpecialSection = false, isSecretSection = false) {
             let bgClass = 'bg-gray-800';
             let borderClass = 'border-gray-700';
             let textClass = 'text-blue-400';
             let badgeClass = 'bg-gray-700 text-gray-300';
 
-            if (isSpecialSection) {
+            if (isSecretSection || drink.category === 'THC') {
+                bgClass = 'bg-gradient-to-r from-emerald-950/70 via-teal-950/50 to-gray-900';
+                borderClass = 'border-emerald-500/70';
+                textClass = 'text-emerald-300';
+                badgeClass = 'bg-emerald-800 text-emerald-100';
+            } else if (isSpecialSection) {
                 bgClass = 'bg-gradient-to-r from-yellow-950/60 via-red-950/50 to-emerald-950/60';
                 borderClass = 'border-yellow-500/80';
                 textClass = 'text-yellow-300';
@@ -637,6 +828,7 @@
 
             let isPctTracked = (drink.container === 'Liquor' || drink.category === 'Wine' || drink.category === 'Liquor' || drink.category === 'Shot');
             let isShotOrLiquor = (drink.category === 'Shot' || drink.category === 'Liquor' || drink.container === 'Liquor');
+            let isThc = (drink.category === 'THC');
             let hasPours = (drink.current_pours !== null && drink.current_pours !== undefined);
             let isSoldOut = hasPours && drink.current_pours === 0;
             let isClosed = (barStatus === 'closed');
@@ -644,7 +836,7 @@
             let containerBadge = '';
             if (drink.container || isPctTracked || hasPours) {
                 let label = drink.container ? drink.container : (drink.category === 'Wine' ? 'Bottle' : (isPctTracked ? 'Liquor' : 'Stock'));
-                let icon = drink.category === 'Wine' ? '🍷 ' : label === 'Draft' ? '🍺 ' : label === 'Can' ? '🥫 ' : label === 'Bottle' ? '🍾 ' : label === 'Liquor' ? '🥃 ' : '📦 ';
+                let icon = drink.category === 'Wine' ? '🍷 ' : label === 'Draft' ? '🍺 ' : label === 'Can' ? '🥫 ' : label === 'Bottle' ? '🍾 ' : label === 'Liquor' ? '🥃 ' : label === 'Edible' ? '🍬 ' : isThc ? '🌿 ' : '📦 ';
                 let countText = '';
 
                 if (label === 'Draft' && hasPours) {
@@ -672,26 +864,27 @@
             }
 
             let details = [];
-            if (drink.abv) details.push(`💧 ${escapeHtml(drink.abv)}`);
+            if (drink.abv) details.push(`${isThc ? '🌿' : '💧'} ${escapeHtml(drink.abv)}`);
             if (drink.calories) details.push(`🔥 ${escapeHtml(drink.calories)} cal`);
             let detailsHtml = details.length > 0 ? `<div class="text-xs text-gray-300 mt-2 space-x-3 font-semibold"><span>${details.join('</span><span>')}</span></div>` : '';
             let notesHtml = drink.notes ? `<p class="text-xs text-gray-300 mt-1 italic leading-tight">${escapeHtml(drink.notes)}</p>` : '';
 
-            let noteSuffix = isSpecialSection ? `spec-${drink.id}` : `${drink.id}`;
+            let noteSuffix = isSecretSection ? `sec-${drink.id}` : (isSpecialSection ? `spec-${drink.id}` : `${drink.id}`);
             let orderBtnHtml = '';
             if (isSoldOut) {
                 orderBtnHtml = `<button disabled class="bg-gray-700 text-gray-500 px-4 py-2 rounded-lg font-semibold cursor-not-allowed shrink-0 self-center border border-gray-600">Sold Out</button>`;
             } else if (isClosed) {
                 orderBtnHtml = `<button disabled class="bg-gray-800 text-gray-500 px-4 py-2 rounded-lg font-semibold cursor-not-allowed shrink-0 self-center border border-gray-700">Closed</button>`;
             } else {
-                orderBtnHtml = `<button id="order-btn-${noteSuffix}" onclick="placeOrder(${drink.id}, '${noteSuffix}')" class="bg-blue-600 hover:bg-blue-500 text-white px-4 py-2 rounded-lg font-semibold transition active:scale-95 shrink-0 self-center shadow">Order</button>`;
+                const btnColor = isSecretSection ? 'bg-emerald-600 hover:bg-emerald-500' : 'bg-blue-600 hover:bg-blue-500';
+                orderBtnHtml = `<button id="order-btn-${noteSuffix}" onclick="placeOrder(${drink.id}, '${noteSuffix}')" class="${btnColor} text-white px-4 py-2 rounded-lg font-semibold transition active:scale-95 shrink-0 self-center shadow">Order</button>`;
             }
 
-            let availableShots = (!isSoldOut && !isClosed && !isShotOrLiquor) ? getAvailableShots() : [];
+            let availableShots = (!isSoldOut && !isClosed && !isShotOrLiquor && !isSecretSection && !isThc) ? getAvailableShots() : [];
             let shotToggleBtn = '';
             if (availableShots.length > 0) {
                 shotToggleBtn = `<button type="button" onclick="toggleShotPicker('${noteSuffix}')" class="text-[11px] font-bold text-amber-300 hover:text-amber-200 bg-amber-950/60 border border-amber-700/70 px-2 py-0.5 rounded-full transition">🥃 + Add a shot</button>`;
-            } else if (!isSoldOut && !isClosed && isShotOrLiquor) {
+            } else if (!isSoldOut && !isClosed && isShotOrLiquor && !isSecretSection) {
                 shotToggleBtn = `<button type="button" onclick="openRoundModal(${drink.id})" class="text-[11px] font-bold text-amber-300 hover:text-amber-200 bg-amber-950/60 border border-amber-700/70 px-2 py-0.5 rounded-full transition">🥃 Order a round</button>`;
             }
 
@@ -717,15 +910,16 @@
 
             let bottomInputsHtml = (!isSoldOut && !isClosed) ? `
                         <div id="note-container-${noteSuffix}" class="hidden mt-2.5 pt-2.5 border-t border-gray-700/60 w-full">
-                            <input type="text" id="note-input-${noteSuffix}" placeholder="e.g. Extra lime, light ice..." class="bg-gray-800/80 text-white text-xs rounded-lg px-2.5 py-2 w-full border border-gray-600 focus:outline-none focus:border-blue-500">
+                            <input type="text" id="note-input-${noteSuffix}" placeholder="${isThc ? 'e.g. Chilled, over ice, flavor preference...' : 'e.g. Extra lime, light ice...'}" class="bg-gray-800/80 text-white text-xs rounded-lg px-2.5 py-2 w-full border border-gray-600 focus:outline-none focus:border-blue-500">
                         </div>
                         ${shotBoxHtml}` : '';
 
+            const titlePrefix = isSecretSection ? '🌿 ' : (isSpecialSection ? '⭐ ' : '');
             return `
                 <div class="${bgClass} p-4 rounded-xl shadow-lg flex flex-col border ${borderClass} overflow-hidden">
                     <div class="flex justify-between items-center gap-3">
                         <div class="flex-1 min-w-0">
-                            <h2 class="text-lg font-bold ${textClass} break-words">${isSpecialSection ? '⭐ ' : ''}${escapeHtml(drink.item_name)}</h2>
+                            <h2 class="text-lg font-bold ${textClass} break-words">${titlePrefix}${escapeHtml(drink.item_name)}</h2>
                             <span class="inline-block mt-1 text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full ${badgeClass}">${escapeHtml(drink.category)}</span>
                             ${containerBadge}
                             ${detailsHtml}
@@ -970,9 +1164,10 @@
                         statusTag = `<span class="text-amber-300 text-xs font-bold ml-2 animate-pulse">(⏳ Making)</span>`;
                     }
 
+                    const secretPrefix = order.is_secret ? '<span class="text-emerald-400 mr-1" title="Secret Menu">🌿</span>' : '';
                     return `
                         <div class="flex justify-between items-center border-b border-gray-700/50 py-2 last:border-0">
-                            <span class="${textStyle}">${escapeHtml(order.item_name)} ${statusTag}</span>
+                            <span class="${textStyle}">${secretPrefix}${escapeHtml(order.item_name)} ${statusTag}</span>
                             <span class="text-xs text-gray-400">${escapeHtml(order.time)}</span>
                         </div>
                     `;
@@ -992,6 +1187,8 @@
                 alert(`🚫 ${resData.message}`);
                 if (resData.message && resData.message.includes("Invalid access code")) {
                     checkCodeAccess();
+                } else if (resData.message && resData.message.toLowerCase().includes("secret menu is currently locked")) {
+                    lockSecretMenu(true);
                 }
             } else {
                 localStorage.setItem('bar_has_ordered', 'true');
@@ -999,7 +1196,7 @@
                 loadMenu();
                 loadMyHistory();
 
-                document.querySelectorAll('input[type="text"]:not(#guest-code-input):not(#profile-nickname-input):not(#profile-realname-input)').forEach(input => input.value = '');
+                document.querySelectorAll('input[type="text"]:not(#guest-code-input):not(#profile-nickname-input):not(#profile-realname-input):not(#secret-knock-input)').forEach(input => input.value = '');
                 document.querySelectorAll('input[type="number"]').forEach(input => input.value = '');
                 document.querySelectorAll('[id^="note-container-"], [id^="shot-container-"]').forEach(div => div.classList.add('hidden'));
                 document.querySelectorAll('select[id^="shot-select-"]').forEach(sel => sel.value = '');
@@ -1021,9 +1218,11 @@
                 openGuestProfileModal('new');
                 return;
             }
-            if (!verifyWaterCheck()) return;
 
-            const drinkObj = menuData.find(d => d.id === menuId);
+            const drinkObj = menuData.find(d => d.id === menuId) || secretMenuItems.find(d => d.id === menuId);
+            const isSecretOrder = !!(drinkObj && drinkObj.is_secret);
+            if (!isSecretOrder && !verifyWaterCheck()) return;
+
             let itemName = drinkObj ? drinkObj.item_name : 'drink';
 
             let lookupId = noteSuffix || menuId;
@@ -1052,7 +1251,8 @@
                     device_id: deviceId,
                     custom_item: null,
                     order_note: orderNote,
-                    access_code: activeCode
+                    access_code: activeCode,
+                    secret_code: isSecretOrder ? unlockedSecretCode : null
                 })
             }).then(res => res.json()).then(data => processResponse(data, itemName));
         }

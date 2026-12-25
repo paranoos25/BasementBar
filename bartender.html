@@ -199,6 +199,14 @@
                         <input type="text" id="specials-title-input" placeholder="🎄 Ugly Sweater Party Specials" class="bg-gray-800 text-white px-2.5 py-1 rounded-lg text-xs border border-gray-700 focus:outline-none focus:border-yellow-400 w-44">
                         <button onclick="saveSpecialsTitle()" class="bg-yellow-600 hover:bg-yellow-500 text-white px-2.5 py-1 rounded-lg text-xs font-bold transition">Save</button>
                     </div>
+
+                    <!-- Secret Menu ON/OFF & Code Control -->
+                    <div class="flex items-center gap-1.5 bg-gray-900/90 px-3 py-1.5 rounded-xl border border-emerald-600/60">
+                        <button id="secret-menu-toggle-btn" type="button" onclick="toggleSecretMenuEnabled()" class="bg-emerald-700 hover:bg-emerald-600 text-white px-2.5 py-1 rounded-lg text-xs font-black transition whitespace-nowrap" title="Turn Secret Menu ON or OFF for guests (great for family vs. friends nights)">🌿 Secret: ON</button>
+                        <span class="text-[11px] text-emerald-300/90 font-bold whitespace-nowrap ml-0.5">Word:</span>
+                        <input type="text" id="secret-code-input" placeholder="420" class="bg-gray-800 text-emerald-200 px-2 py-1 rounded-lg text-xs border border-gray-700 focus:outline-none focus:border-emerald-400 w-20 text-center font-bold">
+                        <button type="button" onclick="saveSecretMenuCode()" class="bg-emerald-600 hover:bg-emerald-500 text-white px-2.5 py-1 rounded-lg text-xs font-bold transition">Save</button>
+                    </div>
                 </div>
 
                 <!-- Search, Category Filter & Sort Bar -->
@@ -207,6 +215,7 @@
                     <select id="admin-cat-filter" onchange="renderMenuAdmin()" class="bg-gray-900 text-white px-3 py-2 rounded-xl text-sm border border-gray-600 font-bold focus:outline-none focus:border-blue-500 cursor-pointer">
                         <option value="ALL">All Active Drinks</option>
                         <option value="SPECIALS">⭐ Featured Specials</option>
+                        <option value="SECRET" id="admin-cat-secret-opt">🌿 Secret Menu (0)</option>
                         <option value="Draft">🍺 On Tap (Drafts)</option>
                         <option value="Beer">🥫 Beer</option>
                         <option value="Seltzer">🫧 Seltzer</option>
@@ -214,8 +223,10 @@
                         <option value="Cocktail">🍸 Cocktail</option>
                         <option value="Wine">🍷 Wine</option>
                         <option value="Liquor">🥃 Liquor & Shots</option>
+                        <option value="THC">🌿 THC</option>
                         <option value="ARCHIVED" id="admin-cat-archived-opt">📦 Archived (0)</option>
                     </select>
+                    <button id="toggle-secret-btn" onclick="toggleSecretFilter()" class="bg-gray-900 hover:bg-emerald-950 text-emerald-300 px-3 py-2 rounded-xl text-sm font-bold border border-emerald-700/70 transition whitespace-nowrap" title="View Secret Menu items">🌿 Secret (0)</button>
                     <button id="toggle-archived-btn" onclick="toggleArchivedFilter()" class="bg-gray-900 hover:bg-gray-800 text-gray-300 px-3 py-2 rounded-xl text-sm font-bold border border-gray-600 transition whitespace-nowrap" title="View archived / off-menu drinks">📦 Archived (0)</button>
                     <select id="admin-sort-selector" onchange="renderMenuAdmin()" class="bg-gray-900 text-white px-3 py-2 rounded-xl text-sm border border-gray-600 font-bold focus:outline-none focus:border-blue-500 cursor-pointer">
                         <option value="default">Sort: Default</option>
@@ -247,7 +258,7 @@
                 <!-- Row 1: Name, Category, Container, Lookup -->
                 <div class="grid grid-cols-1 md:grid-cols-12 gap-3">
                     <input type="text" id="new-item-name" placeholder="Drink Name (e.g. Mistletoe Margarita)" class="md:col-span-5 bg-gray-800 text-white px-3 py-2.5 rounded-lg text-sm border border-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-500">
-                    <select id="new-item-category" class="md:col-span-3 bg-gray-800 text-white px-3 py-2.5 rounded-lg text-sm border border-gray-700 focus:outline-none">
+                    <select id="new-item-category" onchange="onDrinkCategoryChange()" class="md:col-span-3 bg-gray-800 text-white px-3 py-2.5 rounded-lg text-sm border border-gray-700 focus:outline-none">
                         <option value="Beer">Beer</option>
                         <option value="Seltzer">Seltzer</option>
                         <option value="Cider">Cider</option>
@@ -255,6 +266,7 @@
                         <option value="Cocktail">Cocktail</option>
                         <option value="Shot">Shot</option>
                         <option value="Liquor">Liquor</option>
+                        <option value="THC">🌿 THC</option>
                     </select>
                     <select id="new-item-container" class="md:col-span-2 bg-gray-800 text-white px-3 py-2.5 rounded-lg text-sm border border-gray-700 focus:outline-none">
                         <option value="">Any Cont.</option>
@@ -262,6 +274,7 @@
                         <option value="Can">Can</option>
                         <option value="Bottle">Bottle</option>
                         <option value="Liquor">Liquor</option>
+                        <option value="Edible">Edible / Unit</option>
                     </select>
                     <button onclick="quickLookup()" class="md:col-span-2 bg-purple-600 hover:bg-purple-500 text-white px-4 py-2.5 rounded-lg font-bold text-sm transition shrink-0 shadow">🔍 Lookup</button>
                 </div>
@@ -285,11 +298,15 @@
                     </div>
                 </div>
 
-                <!-- Row 3: ABV, Calories, Notes, Submit -->
-                <div class="grid grid-cols-1 md:grid-cols-12 gap-3">
+                <!-- Row 3: ABV/Dosage, Calories, Notes, Secret Toggle, Submit -->
+                <div class="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
                     <input type="text" id="new-item-abv" placeholder="ABV (e.g. 5.5%)" class="md:col-span-2 bg-gray-800 text-white px-3 py-2.5 rounded-lg text-sm border border-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-500">
-                    <input type="text" id="new-item-cal" placeholder="Calories" class="md:col-span-2 bg-gray-800 text-white px-3 py-2.5 rounded-lg text-sm border border-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-500">
-                    <input type="text" id="new-item-notes" placeholder="Brief notes (e.g. Cranberry, lime, tequila, festive rim)" class="md:col-span-6 bg-gray-800 text-white px-3 py-2.5 rounded-lg text-sm border border-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-500">
+                    <input type="text" id="new-item-cal" placeholder="Calories" class="md:col-span-1 bg-gray-800 text-white px-3 py-2.5 rounded-lg text-sm border border-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-500">
+                    <input type="text" id="new-item-notes" placeholder="Brief notes (e.g. Cranberry, lime, tequila, festive rim)" class="md:col-span-5 bg-gray-800 text-white px-3 py-2.5 rounded-lg text-sm border border-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-500">
+                    <label class="md:col-span-2 flex items-center gap-2 bg-emerald-950/50 border border-emerald-700/60 rounded-lg px-3 py-2.5 cursor-pointer select-none hover:bg-emerald-950/80 transition" title="Hide from regular menu & TV — requires Secret Word to view & order">
+                        <input type="checkbox" id="new-item-secret" class="w-4 h-4 accent-emerald-500 rounded cursor-pointer">
+                        <span class="text-xs font-bold text-emerald-300 whitespace-nowrap">🌿 Secret Menu</span>
+                    </label>
                     <button id="add-drink-btn" onclick="addOrUpdateMenuItem()" class="md:col-span-2 bg-green-600 hover:bg-green-500 text-white px-6 py-2.5 rounded-lg text-sm font-bold transition shadow-lg">Add Drink</button>
                 </div>
             </div>
@@ -839,6 +856,7 @@
                 btnMenu.className = activeBtn;
                 loadMenuAdmin();
                 loadSpecialsTitle();
+                loadSecretMenuSettings();
             } else if (tab === 'guests') {
                 guestsView.classList.remove('hidden');
                 guestsView.classList.add('flex');
@@ -894,6 +912,81 @@
 
         function toggleSpecial(itemId) {
             fetch(`/api/menu/${itemId}/toggle_special`, { method: 'POST' }).then(() => loadMenuAdmin());
+        }
+
+        let secretMenuEnabledState = true;
+
+        function _renderSecretMenuToggleBtn() {
+            const btn = document.getElementById('secret-menu-toggle-btn');
+            if (!btn) return;
+            if (secretMenuEnabledState) {
+                btn.textContent = '🌿 Secret: ON';
+                btn.className = 'bg-emerald-700 hover:bg-emerald-600 text-white px-2.5 py-1 rounded-lg text-xs font-black transition whitespace-nowrap shadow';
+            } else {
+                btn.textContent = '🔒 Secret: OFF';
+                btn.className = 'bg-gray-700 hover:bg-gray-600 text-gray-300 px-2.5 py-1 rounded-lg text-xs font-black transition whitespace-nowrap';
+            }
+        }
+
+        function loadSecretMenuSettings() {
+            fetch('/api/settings/secret_menu').then(r => r.json()).then(data => {
+                secretMenuEnabledState = !!data.enabled;
+                _renderSecretMenuToggleBtn();
+                const codeInp = document.getElementById('secret-code-input');
+                if (codeInp && data.code !== undefined) codeInp.value = data.code;
+            }).catch(() => {});
+        }
+
+        function toggleSecretMenuEnabled() {
+            const nextVal = !secretMenuEnabledState;
+            fetch('/api/settings/secret_menu', {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ enabled: nextVal })
+            }).then(r => r.json()).then(data => {
+                secretMenuEnabledState = !!data.enabled;
+                _renderSecretMenuToggleBtn();
+            }).catch(() => {});
+        }
+
+        function saveSecretMenuCode() {
+            const inp = document.getElementById('secret-code-input');
+            const val = (inp ? inp.value : '').trim();
+            if (!val) {
+                alert('Secret word cannot be blank!');
+                return;
+            }
+            fetch('/api/settings/secret_menu', {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ code: val })
+            }).then(r => r.json()).then(data => {
+                if (inp && data.code) inp.value = data.code;
+                alert(`🌿 Secret Menu word updated to: ${data.code}`);
+            }).catch(() => alert('Could not save secret word.'));
+        }
+
+        function toggleSecretItem(itemId) {
+            fetch(`/api/menu/${itemId}/toggle_secret`, { method: 'POST' }).then(() => loadMenuAdmin());
+        }
+
+        function toggleSecretFilter() {
+            const sel = document.getElementById('admin-cat-filter');
+            if (!sel) return;
+            sel.value = (sel.value === 'SECRET') ? 'ALL' : 'SECRET';
+            renderMenuAdmin();
+        }
+
+        function onDrinkCategoryChange() {
+            const cat = document.getElementById('new-item-category').value;
+            const abvInp = document.getElementById('new-item-abv');
+            const secChk = document.getElementById('new-item-secret');
+            if (cat === 'THC') {
+                if (abvInp) abvInp.placeholder = 'Dosage (e.g. 5mg THC)';
+                if (secChk && editingMenuId === null) secChk.checked = true;
+            } else {
+                if (abvInp) abvInp.placeholder = 'ABV (e.g. 5.5%)';
+            }
         }
 
         function loadStatusToggles() {
@@ -1575,10 +1668,17 @@
                     const realBadgeHtml = showRealBadge
                         ? `<div class="text-xs font-bold text-cyan-300 mt-0.5">👤 ${escapeHtml(realName)}</div>`
                         : '';
+                    const isSec = !!order.is_secret;
+                    const cardAccent = isSec ? 'border-emerald-500 border border-emerald-700/60' : 'border-blue-500';
+                    const secTagHtml = isSec
+                        ? `<span class="inline-block text-[10px] font-black uppercase tracking-wider bg-emerald-950/90 text-emerald-300 border border-emerald-600/80 px-2 py-0.5 rounded-md mb-1">🌿 SECRET MENU</span>`
+                        : '';
+                    const itemColor = isSec ? 'text-emerald-300' : 'text-blue-300';
                     return `
-                        <div class="bg-gray-800 p-4 rounded-xl border-l-[6px] border-blue-500 shadow flex flex-col">
+                        <div class="bg-gray-800 p-4 rounded-xl border-l-[6px] ${cardAccent} shadow flex flex-col">
                             <div class="flex justify-between items-start mb-2">
                                 <div>
+                                    ${secTagHtml}
                                     <h2 class="text-lg font-bold text-white leading-tight">${escapeHtml(order.guest_name)}</h2>
                                     ${realBadgeHtml}
                                 </div>
@@ -1587,7 +1687,7 @@
                                     <span class="order-timer text-sm font-bold text-gray-400 mt-0.5 block" data-time="${escapeHtml(order.raw_time)}">Wait: 0m 00s</span>
                                 </div>
                             </div>
-                            <p class="text-xl text-blue-300 font-bold mb-1 leading-tight">${escapeHtml(order.item_name)}</p>
+                            <p class="text-xl ${itemColor} font-bold mb-1 leading-tight">${isSec ? '🌿 ' : ''}${escapeHtml(order.item_name)}</p>
                             ${noteHtml}
                             <div class="flex gap-3 mt-4 pt-2">
                                 <button onclick="serveOrder(${order.id}, this)" class="flex-1 bg-green-600 hover:bg-green-500 py-2 rounded-lg text-base font-bold transition shadow">Serve</button>
@@ -1622,11 +1722,12 @@
                     const realSuffix = (realName && realName.toLowerCase() !== (order.guest_name || '').trim().toLowerCase())
                         ? ` <span class="text-xs font-semibold text-cyan-300/90">(${escapeHtml(realName)})</span>`
                         : '';
+                    const isSec = !!order.is_secret;
                     return `
-                        <div class="bg-gray-800 p-3 rounded-lg flex justify-between items-center shadow-sm">
+                        <div class="bg-gray-800 p-3 rounded-lg flex justify-between items-center shadow-sm ${isSec ? 'border-l-4 border-emerald-500' : ''}">
                             <div class="min-w-0 pr-2">
                                 <p class="font-bold text-base text-gray-200 truncate">${escapeHtml(order.guest_name)}${realSuffix}</p>
-                                <p class="text-sm text-blue-300 truncate">${escapeHtml(order.item_name)}</p>
+                                <p class="text-sm ${isSec ? 'text-emerald-300' : 'text-blue-300'} truncate">${isSec ? '🌿 ' : ''}${escapeHtml(order.item_name)}</p>
                             </div>
                             <span class="text-sm text-gray-400 shrink-0">${escapeHtml(order.time)}</span>
                         </div>
@@ -1764,11 +1865,19 @@
         function loadMenuAdmin() {
             fetch('/menu?include_archived=true').then(res => res.json()).then(data => {
                 adminMenuCache = data.menu || [];
-                const activeCount = adminMenuCache.filter(m => !m.is_archived).length;
+                const activeItems = adminMenuCache.filter(m => !m.is_archived);
+                const activeCount = activeItems.length;
+                const secretCount = activeItems.filter(m => !!m.is_secret).length;
                 const archivedCount = adminMenuCache.length - activeCount;
 
                 const countBadge = document.getElementById('nav-menu-count');
                 if (countBadge) countBadge.innerText = activeCount;
+
+                const secOpt = document.getElementById('admin-cat-secret-opt');
+                if (secOpt) secOpt.text = `🌿 Secret Menu (${secretCount})`;
+
+                const secBtn = document.getElementById('toggle-secret-btn');
+                if (secBtn) secBtn.innerText = `🌿 Secret (${secretCount})`;
 
                 const archOpt = document.getElementById('admin-cat-archived-opt');
                 if (archOpt) archOpt.text = `📦 Archived (${archivedCount})`;
@@ -1786,6 +1895,14 @@
             const catFilter = document.getElementById('admin-cat-filter')?.value || 'ALL';
             const sortType = document.getElementById('admin-sort-selector')?.value || 'default';
             const viewingArchived = (catFilter === 'ARCHIVED');
+            const viewingSecret = (catFilter === 'SECRET');
+
+            const secBtn = document.getElementById('toggle-secret-btn');
+            if (secBtn) {
+                secBtn.className = viewingSecret
+                    ? 'bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-2 rounded-xl text-sm font-bold border border-emerald-400 transition whitespace-nowrap shadow'
+                    : 'bg-gray-900 hover:bg-emerald-950 text-emerald-300 px-3 py-2 rounded-xl text-sm font-bold border border-emerald-700/70 transition whitespace-nowrap';
+            }
 
             const archBtn = document.getElementById('toggle-archived-btn');
             if (archBtn) {
@@ -1808,6 +1925,7 @@
 
                 if (catFilter === 'ALL' || catFilter === 'ARCHIVED') return true;
                 if (catFilter === 'SPECIALS') return !!item.is_special;
+                if (catFilter === 'SECRET') return !!item.is_secret;
                 if (catFilter === 'Draft') return item.container === 'Draft';
                 if (catFilter === 'Liquor') return item.category === 'Liquor' || item.category === 'Shot' || item.container === 'Liquor';
                 return item.category === catFilter;
@@ -1879,14 +1997,18 @@
             if (filtered.length === 0) {
                 menuList.innerHTML = viewingArchived
                     ? '<div class="text-gray-400 italic col-span-full text-center py-10">No archived drinks yet. Click <span class="text-amber-300 font-bold not-italic">📦 Archive</span> on any empty or seasonal drink to take it off the menu while keeping all its details and stats.</div>'
-                    : '<div class="text-gray-500 italic col-span-full text-center py-10">No drinks match your filter.</div>';
+                    : (viewingSecret
+                        ? '<div class="text-emerald-200/70 italic col-span-full text-center py-10">No Secret Menu items yet. Click <span class="text-blue-400 font-bold not-italic">➕ Add New Drink</span>, pick <span class="text-emerald-300 font-bold not-italic">🌿 THC</span> (or check <span class="text-emerald-300 font-bold not-italic">🌿 Secret Menu</span>) to stock the back room!</div>'
+                        : '<div class="text-gray-500 italic col-span-full text-center py-10">No drinks match your filter.</div>');
                 return;
             }
 
             menuList.innerHTML = filtered.map(item => {
                 let isArchived = !!item.is_archived;
+                let isSecret = !!item.is_secret;
+                let isThc = item.category === 'THC';
                 let details = [];
-                if (item.abv) details.push(`💧 ${escapeHtml(item.abv)}`);
+                if (item.abv) details.push(`${isThc ? '🌿' : '💧'} ${escapeHtml(item.abv)}`);
                 if (item.calories) details.push(`🔥 ${escapeHtml(item.calories)} cal`);
                 let detailStr = details.length > 0 ? `<div class="text-xs text-gray-400 mt-1 font-medium">${details.join(' &nbsp;•&nbsp; ')}</div>` : '';
                 let notesStr = item.notes ? `<div class="text-xs text-gray-500 italic mt-0.5 truncate">${escapeHtml(item.notes)}</div>` : '';
@@ -1897,7 +2019,7 @@
                 let progressBarHtml = '';
                 let stepperHtml = '';
                 let isPctTracked = (item.container === 'Liquor' || item.category === 'Wine' || item.category === 'Liquor' || item.category === 'Shot');
-                let isTracked = (item.current_pours !== null && item.current_pours !== undefined) && (isPctTracked || item.container === 'Can' || item.container === 'Draft' || item.container === 'Bottle');
+                let isTracked = (item.current_pours !== null && item.current_pours !== undefined) && (isPctTracked || item.container === 'Can' || item.container === 'Draft' || item.container === 'Bottle' || item.container === 'Edible');
                 let isEmpty = isTracked && item.current_pours === 0;
 
                 if (isTracked) {
@@ -1907,7 +2029,7 @@
                         let barColor = pct <= 20 ? 'bg-red-500' : pct <= 40 ? 'bg-yellow-500' : 'bg-green-500';
                         invBadge = `<span class="text-[10px] ${colorClass} px-2 py-0.5 rounded border font-bold">${pct}% Full (${item.current_pours}/${item.max_pours})</span>`;
                         progressBarHtml = `<div class="w-full h-1.5 bg-gray-900 rounded-full overflow-hidden"><div class="h-full ${barColor}" style="width: ${pct}%"></div></div>`;
-                    } else if (item.container === 'Can' || item.container === 'Draft' || item.container === 'Bottle') {
+                    } else if (item.container === 'Can' || item.container === 'Draft' || item.container === 'Bottle' || item.container === 'Edible') {
                         let pct = item.max_pours > 0 ? Math.round((item.current_pours / item.max_pours) * 100) : 100;
                         let colorClass = item.current_pours <= 5 ? 'text-red-400 border-red-800 bg-red-950/60' : 'text-green-400 border-green-800 bg-green-950/60';
                         let barColor = item.current_pours <= 5 ? 'bg-red-500' : 'bg-emerald-500';
@@ -1939,14 +2061,20 @@
                 let canReset = !isArchived && !isDraft && (item.container === 'Liquor' || item.category === 'Wine' || item.max_pours > 0);
                 let tappedBadge = (isDraft && item.tapped_at) ? `<span class="text-[10px] text-amber-300/90 bg-amber-950/50 border border-amber-800/60 px-2 py-0.5 rounded font-semibold">Tapped ${escapeHtml(item.tapped_at)}</span>` : '';
                 let archivedBadge = isArchived ? `<span class="text-[10px] text-amber-300 uppercase tracking-widest bg-amber-950/70 border border-amber-700/70 px-2 py-0.5 rounded font-bold">📦 Off Menu</span>` : '';
+                let secretBadge = isSecret ? `<span class="text-[10px] text-emerald-300 uppercase tracking-widest bg-emerald-950/80 border border-emerald-600/80 px-2 py-0.5 rounded font-black">🌿 Secret Menu</span>` : '';
 
                 let cardBorder = isArchived
                     ? 'border-gray-600/80 bg-gray-900/70 opacity-90'
-                    : (item.is_special ? 'border-yellow-500/90 bg-gray-800/95 shadow-[0_0_12px_rgba(234,179,8,0.15)]' : 'border-gray-700/80 bg-gray-800 hover:border-gray-500');
+                    : (isSecret
+                        ? 'border-emerald-500/80 bg-gray-800/95 shadow-[0_0_12px_rgba(16,185,129,0.16)]'
+                        : (item.is_special ? 'border-yellow-500/90 bg-gray-800/95 shadow-[0_0_12px_rgba(234,179,8,0.15)]' : 'border-gray-700/80 bg-gray-800 hover:border-gray-500'));
                 let starBtnClass = item.is_special
                     ? 'bg-yellow-600/30 text-yellow-300 border-yellow-500 hover:bg-yellow-600/50'
                     : 'bg-gray-900 text-gray-400 border-gray-700 hover:text-yellow-300 hover:border-yellow-600';
                 let starLabel = item.is_special ? '⭐ Special' : '☆ Special';
+                let secretBtnClass = isSecret
+                    ? 'bg-emerald-700/40 text-emerald-200 border-emerald-500 hover:bg-emerald-700/60'
+                    : 'bg-gray-900 text-gray-400 border-gray-700 hover:text-emerald-300 hover:border-emerald-600';
                 let archiveBtnClass = (!isDraft && isEmpty)
                     ? 'text-amber-300 hover:text-white hover:bg-amber-600 bg-amber-950/70 border-amber-600/80'
                     : 'text-gray-300 hover:text-white hover:bg-amber-700 bg-gray-900 border-gray-700';
@@ -1958,7 +2086,8 @@
                         <button onclick="removeMenuItem(${item.id})" class="text-red-400 hover:text-white hover:bg-red-600 text-xs font-bold px-2 py-1 bg-gray-900 rounded-lg border border-gray-700 transition">Del</button>
                     `
                     : `
-                        <button onclick="toggleSpecial(${item.id})" class="${starBtnClass} text-xs font-bold px-2 py-1 rounded-lg border transition" title="Toggle Bartender's Special">${starLabel}</button>
+                        ${!isSecret ? `<button onclick="toggleSpecial(${item.id})" class="${starBtnClass} text-xs font-bold px-2 py-1 rounded-lg border transition" title="Toggle Bartender's Special">${starLabel}</button>` : ''}
+                        <button onclick="toggleSecretItem(${item.id})" class="${secretBtnClass} text-xs font-bold px-2 py-1 rounded-lg border transition" title="${isSecret ? 'Move back to public menu' : 'Move to Secret Menu (hidden from TV & regular menu)'}">${isSecret ? '🌿 Secret' : '🔒 Secret'}</button>
                         ${isDraft ? `<button onclick="openSwapKegModal(${item.id})" class="text-amber-300 hover:text-white hover:bg-amber-600 text-xs font-bold px-2 py-1 bg-amber-950/70 rounded-lg border border-amber-600/70 transition" title="Archive old keg stats & tap a new keg">🔄 Swap Keg</button>` : ''}
                         ${canReset ? `<button onclick="resetKegById(${item.id})" class="text-green-400 hover:text-white hover:bg-green-700 text-xs font-bold px-2 py-1 bg-gray-900 rounded-lg border border-gray-700 transition" title="Reset back to full max capacity">Reset</button>` : ''}
                         <button onclick="archiveMenuItemById(${item.id})" class="${archiveBtnClass} text-xs font-bold px-2 py-1 rounded-lg border transition" title="Hide from guest menu & TV board while keeping stats and drink details">📦 Archive</button>
@@ -1977,7 +2106,8 @@
                             </div>
                             <div class="flex flex-wrap items-center gap-1.5 mt-2">
                                 ${archivedBadge}
-                                <span class="text-[10px] text-blue-300 uppercase tracking-widest bg-blue-950/60 border border-blue-800/60 px-2 py-0.5 rounded font-semibold">${escapeHtml(item.category)}</span>
+                                ${secretBadge}
+                                <span class="text-[10px] ${isThc ? 'text-emerald-300 bg-emerald-950/60 border-emerald-700/60' : 'text-blue-300 bg-blue-950/60 border-blue-800/60'} uppercase tracking-widest border px-2 py-0.5 rounded font-semibold">${escapeHtml(item.category)}</span>
                                 ${containerBadge}
                                 ${invBadge}
                                 ${tappedBadge}
@@ -2084,13 +2214,17 @@
             document.getElementById('add-drink-btn').innerText = "Add Drink";
             document.getElementById('add-drink-btn').className = "md:col-span-2 bg-green-600 hover:bg-green-500 text-white px-6 py-2.5 rounded-lg text-sm font-bold transition shadow-lg";
             document.getElementById('new-item-name').value = '';
-            document.getElementById('new-item-category').value = 'Beer';
-            document.getElementById('new-item-container').value = '';
+            const catFilter = document.getElementById('admin-cat-filter')?.value || 'ALL';
+            document.getElementById('new-item-category').value = (catFilter === 'SECRET' || catFilter === 'THC') ? 'THC' : 'Beer';
+            document.getElementById('new-item-container').value = (catFilter === 'SECRET' || catFilter === 'THC') ? 'Can' : '';
             document.getElementById('new-item-max-inventory').value = '';
             document.getElementById('new-item-inventory').value = '';
             document.getElementById('new-item-abv').value = '';
             document.getElementById('new-item-cal').value = '';
             document.getElementById('new-item-notes').value = '';
+            const secChk = document.getElementById('new-item-secret');
+            if (secChk) secChk.checked = (catFilter === 'SECRET' || catFilter === 'THC');
+            onDrinkCategoryChange();
             const tip = document.getElementById('draft-edit-keg-tip');
             if (tip) {
                 tip.classList.add('hidden');
@@ -2114,11 +2248,12 @@
                 item.notes || '',
                 item.container || '',
                 item.current_pours,
-                item.max_pours
+                item.max_pours,
+                !!item.is_secret
             );
         }
 
-        function editMenuItem(id, name, cat, abv, cal, notes, container, currentInv, maxInv) {
+        function editMenuItem(id, name, cat, abv, cal, notes, container, currentInv, maxInv, isSecret = false) {
             editingMenuId = id;
             document.getElementById('form-mode-title').innerText = `✏️ Editing: ${name}`;
             document.getElementById('add-drink-btn').innerText = "Save Changes";
@@ -2131,6 +2266,9 @@
             document.getElementById('new-item-abv').value = abv;
             document.getElementById('new-item-cal').value = cal;
             document.getElementById('new-item-notes').value = notes;
+            const secChk = document.getElementById('new-item-secret');
+            if (secChk) secChk.checked = !!isSecret;
+            onDrinkCategoryChange();
             const tip = document.getElementById('draft-edit-keg-tip');
             if (tip) {
                 if (container === 'Draft') {
@@ -2162,6 +2300,7 @@
             const abvInput = document.getElementById('new-item-abv');
             const calInput = document.getElementById('new-item-cal');
             const notesInput = document.getElementById('new-item-notes');
+            const secretChk = document.getElementById('new-item-secret');
 
             if (!nameInput.value) return;
 
@@ -2187,7 +2326,8 @@
                     inventory: currVal,
                     abv: abvInput.value.trim() || null,
                     calories: calInput.value.trim() || null,
-                    notes: notesInput.value.trim() || null
+                    notes: notesInput.value.trim() || null,
+                    is_secret: secretChk ? !!secretChk.checked : false
                 })
             }).then(() => {
                 closeDrinkForm();
@@ -3412,7 +3552,7 @@
         let btRoundSubmitting = false;
 
         function openBartenderRoundModal() {
-            const activeItems = (adminMenuCache || []).filter(m => !m.is_archived);
+            const activeItems = (adminMenuCache || []).filter(m => !m.is_archived && !m.is_secret);
             const shots = activeItems
                 .filter(d => d.category === 'Shot' || d.category === 'Liquor' || d.container === 'Liquor')
                 .sort((a, b) => (a.category === 'Shot' ? 0 : 1) - (b.category === 'Shot' ? 0 : 1) || (a.item_name || '').localeCompare(b.item_name || ''));
@@ -3626,6 +3766,7 @@
         loadSessionSettings();
         loadDailyCode();
         loadSpecialsTitle();
+        loadSecretMenuSettings();
         loadDashboardData(true);
         loadMenuAdmin();
         loadKegGraveyard();

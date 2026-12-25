@@ -181,6 +181,8 @@ def init_db():
         "ALTER TABLE menu ADD COLUMN is_special INTEGER DEFAULT 0",
         "ALTER TABLE menu ADD COLUMN tapped_at DATETIME",
         "ALTER TABLE menu ADD COLUMN is_archived INTEGER DEFAULT 0",
+        "ALTER TABLE menu ADD COLUMN is_secret INTEGER DEFAULT 0",
+        "ALTER TABLE orders ADD COLUMN is_secret INTEGER DEFAULT 0",
     ]
     for sql in migrations:
         try:
@@ -246,6 +248,8 @@ def init_db():
         "theme_mode": default_theme,
         "daily_reset_hour": "5",
         "session_reset_at": "",
+        "secret_menu_enabled": "on",
+        "secret_menu_code": "420",
     }
     for k, v in defaults.items():
         cursor.execute("INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)", (k, v))
@@ -444,6 +448,7 @@ class OrderRequest(BaseModel):
     custom_abv: Optional[str] = None
     custom_calories: Optional[str] = None
     access_code: Optional[str] = None
+    secret_code: Optional[str] = None
 
 
 class RoundOrderRequest(BaseModel):
@@ -474,6 +479,12 @@ class MenuItemRequest(BaseModel):
     container: Optional[str] = None
     inventory: Optional[int] = None
     max_inventory: Optional[int] = None
+    is_secret: Optional[bool] = None
+
+
+class SecretMenuSettingsRequest(BaseModel):
+    enabled: Optional[bool] = None
+    code: Optional[str] = None
 
 
 class RestoreMenuItemRequest(BaseModel):
@@ -738,6 +749,88 @@ def set_specials_title(req: SpecialsTitleRequest, user: str = Depends(verify_bar
     return {"status": "success", "title": clean_title}
 
 
+def _check_secret_code(cursor, candidate: Optional[str]) -> bool:
+    if get_setting(cursor, "secret_menu_enabled", "on") != "on":
+        return False
+    real_secret = (get_setting(cursor, "secret_menu_code", "420") or "").strip().lower()
+    cand = (candidate or "").strip().lower()
+    if not real_secret or not cand:
+        return False
+    return secrets.compare_digest(cand, real_secret)
+
+
+@app.get("/api/settings/secret_menu")
+def get_secret_menu_settings(request: Request):
+    conn = get_db()
+    cursor = conn.cursor()
+    enabled = get_setting(cursor, "secret_menu_enabled", "on") == "on"
+    cursor.execute("SELECT COUNT(*) FROM menu WHERE COALESCE(is_secret, 0) = 1 AND COALESCE(is_archived, 0) = 0")
+    has_items = (cursor.fetchone()[0] or 0) > 0
+    resp = {"enabled": enabled, "has_items": has_items}
+    if _is_bartender_request(request):
+        resp["code"] = get_setting(cursor, "secret_menu_code", "420")
+    conn.close()
+    return resp
+
+
+@app.put("/api/settings/secret_menu")
+def update_secret_menu_settings(req: SecretMenuSettingsRequest, user: str = Depends(verify_bartender)):
+    conn = get_db()
+    cursor = conn.cursor()
+    if req.enabled is not None:
+        set_setting(cursor, "secret_menu_enabled", "on" if req.enabled else "off")
+    if req.code is not None:
+        clean_code = req.code.strip()
+        if not clean_code:
+            conn.close()
+            raise HTTPException(status_code=400, detail="Secret menu code cannot be blank")
+        set_setting(cursor, "secret_menu_code", clean_code)
+    conn.commit()
+    enabled = get_setting(cursor, "secret_menu_enabled", "on") == "on"
+    code = get_setting(cursor, "secret_menu_code", "420")
+    conn.close()
+    return {"status": "success", "enabled": enabled, "code": code}
+
+
+@app.post("/api/secret_menu/unlock")
+def unlock_secret_menu(req: CodeRequest):
+    conn = get_db()
+    cursor = conn.cursor()
+    if get_setting(cursor, "secret_menu_enabled", "on") != "on":
+        conn.close()
+        return {"valid": False, "message": "The back room is closed tonight."}
+    if not _check_secret_code(cursor, req.code):
+        conn.close()
+        return {"valid": False, "message": "Wrong word. Nothing to see here..."}
+
+    cursor.execute(
+        "SELECT id, item_name, category, abv, calories, notes, container, "
+        "current_pours, max_pours, is_special, tapped_at, COALESCE(is_archived, 0), COALESCE(is_secret, 0) "
+        "FROM menu WHERE COALESCE(is_secret, 0) = 1 AND COALESCE(is_archived, 0) = 0 "
+        "ORDER BY item_name ASC"
+    )
+    items = [
+        {
+            "id": row[0],
+            "item_name": row[1],
+            "category": row[2],
+            "abv": row[3],
+            "calories": row[4],
+            "notes": row[5],
+            "container": row[6],
+            "current_pours": row[7],
+            "max_pours": row[8],
+            "is_special": False,
+            "tapped_at": _utc_to_eastern_date_label(row[10]),
+            "is_archived": bool(row[11]),
+            "is_secret": True,
+        }
+        for row in cursor.fetchall()
+    ]
+    conn.close()
+    return {"valid": True, "items": items}
+
+
 @app.get("/api/settings/theme")
 def get_theme_setting():
     conn = get_db()
@@ -921,20 +1014,21 @@ def _compute_active_keg_stats(cursor, item_id: int, max_pours, current_pours, ta
 
 # --- Menu & Inventory Routes ---
 @app.get("/menu")
-def get_menu(include_archived: bool = False):
+def get_menu(request: Request, include_archived: bool = False):
+    is_bartender = _is_bartender_request(request)
     conn = get_db()
     cursor = conn.cursor()
-    if include_archived:
-        cursor.execute(
-            "SELECT id, item_name, category, abv, calories, notes, container, "
-            "current_pours, max_pours, is_special, tapped_at, COALESCE(is_archived, 0) FROM menu"
-        )
-    else:
-        cursor.execute(
-            "SELECT id, item_name, category, abv, calories, notes, container, "
-            "current_pours, max_pours, is_special, tapped_at, COALESCE(is_archived, 0) FROM menu "
-            "WHERE COALESCE(is_archived, 0) = 0"
-        )
+    conditions = []
+    if not include_archived:
+        conditions.append("COALESCE(is_archived, 0) = 0")
+    if not is_bartender:
+        conditions.append("COALESCE(is_secret, 0) = 0")
+    where_sql = (" WHERE " + " AND ".join(conditions)) if conditions else ""
+    cursor.execute(
+        "SELECT id, item_name, category, abv, calories, notes, container, "
+        "current_pours, max_pours, is_special, tapped_at, COALESCE(is_archived, 0), COALESCE(is_secret, 0) "
+        "FROM menu" + where_sql
+    )
     drinks = [
         {
             "id": row[0],
@@ -949,6 +1043,7 @@ def get_menu(include_archived: bool = False):
             "is_special": bool(row[9]) if row[9] else False,
             "tapped_at": _utc_to_eastern_date_label(row[10]),
             "is_archived": bool(row[11]),
+            "is_secret": bool(row[12]),
         }
         for row in cursor.fetchall()
     ]
@@ -962,17 +1057,18 @@ def add_menu_item(item: MenuItemRequest, user: str = Depends(verify_bartender)):
     cursor = conn.cursor()
     max_p = item.max_inventory if item.max_inventory is not None else item.inventory
     curr_p = item.inventory if item.inventory is not None else max_p
+    is_sec = 1 if (item.is_secret if item.is_secret is not None else (item.category == "THC")) else 0
     if item.container == "Draft":
         cursor.execute(
-            "INSERT INTO menu (item_name, category, abv, calories, notes, container, max_pours, current_pours, tapped_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)",
-            (item.item_name, item.category, item.abv, item.calories, item.notes, item.container, max_p, curr_p),
+            "INSERT INTO menu (item_name, category, abv, calories, notes, container, max_pours, current_pours, is_secret, tapped_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)",
+            (item.item_name, item.category, item.abv, item.calories, item.notes, item.container, max_p, curr_p, is_sec),
         )
     else:
         cursor.execute(
-            "INSERT INTO menu (item_name, category, abv, calories, notes, container, max_pours, current_pours) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (item.item_name, item.category, item.abv, item.calories, item.notes, item.container, max_p, curr_p),
+            "INSERT INTO menu (item_name, category, abv, calories, notes, container, max_pours, current_pours, is_secret) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (item.item_name, item.category, item.abv, item.calories, item.notes, item.container, max_p, curr_p, is_sec),
         )
     conn.commit()
     conn.close()
@@ -983,12 +1079,17 @@ def add_menu_item(item: MenuItemRequest, user: str = Depends(verify_bartender)):
 def edit_menu_item(item_id: int, item: MenuItemRequest, user: str = Depends(verify_bartender)):
     conn = get_db()
     cursor = conn.cursor()
+    cursor.execute("SELECT max_pours, current_pours, tapped_at, COALESCE(is_secret, 0), COALESCE(is_special, 0) FROM menu WHERE id=?", (item_id,))
+    row = cursor.fetchone()
+    existing_max = row[0] if row else None
+    existing_curr = row[1] if row else None
+    existing_tapped = row[2] if row else None
+    existing_secret = row[3] if row else 0
+    existing_special = row[4] if row else 0
+    is_sec = (1 if item.is_secret else 0) if item.is_secret is not None else existing_secret
+    is_spec = 0 if is_sec else existing_special
+
     if item.inventory is not None or item.max_inventory is not None:
-        cursor.execute("SELECT max_pours, current_pours, tapped_at FROM menu WHERE id=?", (item_id,))
-        row = cursor.fetchone()
-        existing_max = row[0] if row else None
-        existing_curr = row[1] if row else None
-        existing_tapped = row[2] if row else None
         max_p = (
             item.max_inventory
             if item.max_inventory is not None
@@ -999,28 +1100,47 @@ def edit_menu_item(item_id: int, item: MenuItemRequest, user: str = Depends(veri
             if item.inventory is not None
             else (existing_curr if existing_curr is not None else max_p)
         )
-        if item.container in ("Can", "Bottle") and curr_p is not None and max_p is not None and curr_p > max_p:
+        if item.container in ("Can", "Bottle", "Edible") and curr_p is not None and max_p is not None and curr_p > max_p:
             max_p = curr_p
         if item.container == "Draft" and not existing_tapped:
             cursor.execute(
                 "UPDATE menu SET item_name=?, category=?, abv=?, calories=?, notes=?, "
-                "container=?, max_pours=?, current_pours=?, tapped_at=CURRENT_TIMESTAMP WHERE id=?",
-                (item.item_name, item.category, item.abv, item.calories, item.notes, item.container, max_p, curr_p, item_id),
+                "container=?, max_pours=?, current_pours=?, is_secret=?, is_special=?, tapped_at=CURRENT_TIMESTAMP WHERE id=?",
+                (item.item_name, item.category, item.abv, item.calories, item.notes, item.container, max_p, curr_p, is_sec, is_spec, item_id),
             )
         else:
             cursor.execute(
                 "UPDATE menu SET item_name=?, category=?, abv=?, calories=?, notes=?, "
-                "container=?, max_pours=?, current_pours=? WHERE id=?",
-                (item.item_name, item.category, item.abv, item.calories, item.notes, item.container, max_p, curr_p, item_id),
+                "container=?, max_pours=?, current_pours=?, is_secret=?, is_special=? WHERE id=?",
+                (item.item_name, item.category, item.abv, item.calories, item.notes, item.container, max_p, curr_p, is_sec, is_spec, item_id),
             )
     else:
         cursor.execute(
-            "UPDATE menu SET item_name=?, category=?, abv=?, calories=?, notes=?, container=? WHERE id=?",
-            (item.item_name, item.category, item.abv, item.calories, item.notes, item.container, item_id),
+            "UPDATE menu SET item_name=?, category=?, abv=?, calories=?, notes=?, container=?, is_secret=?, is_special=? WHERE id=?",
+            (item.item_name, item.category, item.abv, item.calories, item.notes, item.container, is_sec, is_spec, item_id),
         )
     conn.commit()
     conn.close()
     return {"message": "Menu item updated"}
+
+
+@app.post("/api/menu/{item_id}/toggle_secret")
+def toggle_secret_menu_item(item_id: int, user: str = Depends(verify_bartender)):
+    conn = get_db()
+    cursor = conn.cursor()
+    cursor.execute("SELECT COALESCE(is_secret, 0) FROM menu WHERE id = ?", (item_id,))
+    row = cursor.fetchone()
+    if not row:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Menu item not found")
+    new_val = 0 if row[0] else 1
+    if new_val:
+        cursor.execute("UPDATE menu SET is_secret = 1, is_special = 0 WHERE id = ?", (item_id,))
+    else:
+        cursor.execute("UPDATE menu SET is_secret = 0 WHERE id = ?", (item_id,))
+    conn.commit()
+    conn.close()
+    return {"status": "success", "is_secret": bool(new_val)}
 
 
 @app.delete("/api/menu/{item_id}")
@@ -1719,11 +1839,14 @@ def adjust_inventory(item_id: int, req: AdjustInventoryRequest, user: str = Depe
 def toggle_special(item_id: int, user: str = Depends(verify_bartender)):
     conn = get_db()
     cursor = conn.cursor()
-    cursor.execute("SELECT is_special FROM menu WHERE id = ?", (item_id,))
+    cursor.execute("SELECT is_special, COALESCE(is_secret, 0) FROM menu WHERE id = ?", (item_id,))
     row = cursor.fetchone()
     if not row:
         conn.close()
         return {"status": "error", "message": "Item not found"}
+    if row[1]:
+        conn.close()
+        return {"status": "error", "message": "Secret menu items cannot be featured in public Specials"}
     new_val = 0 if (row[0] and int(row[0]) == 1) else 1
     cursor.execute("UPDATE menu SET is_special = ? WHERE id = ?", (new_val, item_id))
     conn.commit()
@@ -1737,7 +1860,8 @@ def get_active_inventory():
     cursor = conn.cursor()
     cursor.execute(
         "SELECT item_name, max_pours, current_pours FROM menu "
-        "WHERE container = 'Draft' AND current_pours IS NOT NULL AND COALESCE(is_archived, 0) = 0"
+        "WHERE container = 'Draft' AND current_pours IS NOT NULL "
+        "AND COALESCE(is_archived, 0) = 0 AND COALESCE(is_secret, 0) = 0"
     )
     kegs = [
         {
@@ -1798,9 +1922,10 @@ def place_order(order: OrderRequest, request: Request):
     snap_abv = None
     snap_cal = None
     primary_pours = None
+    primary_is_secret = 0
     if order.menu_id is not None:
         cursor.execute(
-            "SELECT item_name, current_pours, abv, calories, COALESCE(is_archived, 0) FROM menu WHERE id = ?",
+            "SELECT item_name, current_pours, abv, calories, COALESCE(is_archived, 0), COALESCE(is_secret, 0) FROM menu WHERE id = ?",
             (order.menu_id,),
         )
         m_row = cursor.fetchone()
@@ -1810,18 +1935,22 @@ def place_order(order: OrderRequest, request: Request):
         if m_row[4]:
             conn.close()
             return {"status": "error", "message": f"Sorry, {m_row[0]} is currently off the menu!"}
+        if m_row[5] and not _check_secret_code(cursor, order.secret_code):
+            conn.close()
+            return {"status": "error", "message": "The secret menu is currently locked."}
         if m_row[1] is not None and m_row[1] <= 0:
             conn.close()
             return {"status": "error", "message": f"Sorry, {m_row[0]} just sold out!"}
-        snap_name, primary_pours, snap_abv, snap_cal, _ = m_row
+        snap_name, primary_pours, snap_abv, snap_cal, _, primary_is_secret = m_row
 
     addon_snap_name = None
     addon_snap_abv = None
     addon_snap_cal = None
     addon_pours = None
+    addon_is_secret = 0
     if order.addon_menu_id is not None:
         cursor.execute(
-            "SELECT item_name, current_pours, abv, calories, COALESCE(is_archived, 0) FROM menu WHERE id = ?",
+            "SELECT item_name, current_pours, abv, calories, COALESCE(is_archived, 0), COALESCE(is_secret, 0) FROM menu WHERE id = ?",
             (order.addon_menu_id,),
         )
         a_row = cursor.fetchone()
@@ -1831,6 +1960,9 @@ def place_order(order: OrderRequest, request: Request):
         if a_row[4]:
             conn.close()
             return {"status": "error", "message": f"Sorry, {a_row[0]} is currently off the menu!"}
+        if a_row[5] and not _check_secret_code(cursor, order.secret_code):
+            conn.close()
+            return {"status": "error", "message": "The secret menu is currently locked."}
         needed = 2 if (order.menu_id is not None and order.addon_menu_id == order.menu_id) else 1
         if a_row[1] is not None and a_row[1] < needed:
             conn.close()
@@ -1840,7 +1972,7 @@ def place_order(order: OrderRequest, request: Request):
                 else f"Sorry, {a_row[0]} just sold out!"
             )
             return {"status": "error", "message": msg}
-        addon_snap_name, addon_pours, addon_snap_abv, addon_snap_cal, _ = a_row
+        addon_snap_name, addon_pours, addon_snap_abv, addon_snap_cal, _, addon_is_secret = a_row
 
     # Guard against overselling the last unit(s) of a tracked drink while pending orders are in the queue
     if order.menu_id is not None and primary_pours is not None:
@@ -1907,8 +2039,8 @@ def place_order(order: OrderRequest, request: Request):
 
     cursor.execute(
         "INSERT INTO orders (guest_id, menu_id, custom_item, order_note, custom_abv, custom_calories, "
-        "item_name_snapshot, abv_snapshot, calories_snapshot) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "item_name_snapshot, abv_snapshot, calories_snapshot, is_secret) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
             guest_id,
             order.menu_id,
@@ -1919,14 +2051,15 @@ def place_order(order: OrderRequest, request: Request):
             snap_name,
             snap_abv,
             snap_cal,
+            1 if primary_is_secret else 0,
         ),
     )
 
     if order.addon_menu_id is not None:
         cursor.execute(
             "INSERT INTO orders (guest_id, menu_id, custom_item, order_note, custom_abv, custom_calories, "
-            "item_name_snapshot, abv_snapshot, calories_snapshot) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "item_name_snapshot, abv_snapshot, calories_snapshot, is_secret) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 guest_id,
                 order.addon_menu_id,
@@ -1937,6 +2070,7 @@ def place_order(order: OrderRequest, request: Request):
                 addon_snap_name,
                 addon_snap_abv,
                 addon_snap_cal,
+                1 if addon_is_secret else 0,
             ),
         )
 
@@ -2025,17 +2159,17 @@ def place_round_order(req: RoundOrderRequest, request: Request):
             return {"status": "error", "message": "Access denied. Your network has been permanently blocked."}
 
     cursor.execute(
-        "SELECT item_name, current_pours, abv, calories, COALESCE(is_archived, 0) FROM menu WHERE id = ?",
+        "SELECT item_name, current_pours, abv, calories, COALESCE(is_archived, 0), COALESCE(is_secret, 0) FROM menu WHERE id = ?",
         (req.menu_id,),
     )
     m_row = cursor.fetchone()
     if not m_row:
         conn.close()
         return {"status": "error", "message": "That drink is no longer on the menu."}
-    snap_name, current_pours, snap_abv, snap_cal, is_archived = m_row
-    if is_archived:
+    snap_name, current_pours, snap_abv, snap_cal, is_archived, is_secret_item = m_row
+    if is_archived or is_secret_item:
         conn.close()
-        return {"status": "error", "message": f"Sorry, {snap_name} is currently off the menu!"}
+        return {"status": "error", "message": f"Sorry, {snap_name} is not available for group rounds!"}
 
     # Lookup or create caller guest (supporting merged secondary browsers)
     caller = _resolve_guest_by_device(cursor, clean_device)
@@ -2157,17 +2291,19 @@ def get_active_orders(request: Request):
     is_bartender = _is_bartender_request(request)
     conn = get_db()
     cursor = conn.cursor()
+    secret_filter = "" if is_bartender else " AND COALESCE(orders.is_secret, 0) = 0"
     cursor.execute(
-        """
+        f"""
         SELECT orders.id, guests.name,
                COALESCE(orders.custom_item, orders.item_name_snapshot, menu.item_name, 'Removed Drink'),
                orders.timestamp, orders.order_note, orders.round_id, caller.name,
-               COALESCE(guests.real_name, ''), COALESCE(caller.real_name, '')
+               COALESCE(guests.real_name, ''), COALESCE(caller.real_name, ''),
+               COALESCE(orders.is_secret, 0)
         FROM orders
         LEFT JOIN guests ON orders.guest_id = guests.id
         LEFT JOIN guests caller ON orders.ordered_by_guest_id = caller.id
         LEFT JOIN menu ON orders.menu_id = menu.id
-        WHERE orders.status = 'pending'
+        WHERE orders.status = 'pending'{secret_filter}
         ORDER BY orders.timestamp ASC, orders.id ASC
         """
     )
@@ -2176,7 +2312,7 @@ def get_active_orders(request: Request):
 
     orders = []
     rounds_by_id = {}
-    for oid, gname, item_name, ts, note, rid, caller_name, greal, caller_real in rows:
+    for oid, gname, item_name, ts, note, rid, caller_name, greal, caller_real, is_sec in rows:
         greal_clean = (greal or "").strip()
         caller_real_clean = (caller_real or "").strip()
         if not rid:
@@ -2191,6 +2327,7 @@ def get_active_orders(request: Request):
             }
             if is_bartender:
                 item["guest_real_name"] = greal_clean
+                item["is_secret"] = bool(is_sec)
             orders.append(item)
         else:
             if rid not in rounds_by_id:
@@ -2233,14 +2370,15 @@ def get_order_history(request: Request, date: Optional[str] = None):
     is_bartender = _is_bartender_request(request)
     conn = get_db()
     cursor = conn.cursor()
-    base_query = """
+    secret_filter = "" if is_bartender else " AND COALESCE(orders.is_secret, 0) = 0"
+    base_query = f"""
         SELECT orders.id, COALESCE(guests.name, 'Bar Guest (Round)'),
                COALESCE(orders.custom_item, orders.item_name_snapshot, menu.item_name, 'Removed Drink'),
-               orders.timestamp, COALESCE(guests.real_name, '')
+               orders.timestamp, COALESCE(guests.real_name, ''), COALESCE(orders.is_secret, 0)
         FROM orders
         LEFT JOIN guests ON orders.guest_id = guests.id
         LEFT JOIN menu ON orders.menu_id = menu.id
-        WHERE orders.status = 'served'
+        WHERE orders.status = 'served'{secret_filter}
     """
     start_utc, end_utc = _eastern_date_bounds_utc(date)
     if start_utc and end_utc:
@@ -2260,6 +2398,7 @@ def get_order_history(request: Request, date: Optional[str] = None):
         }
         if is_bartender:
             entry["guest_real_name"] = (row[4] or "").strip()
+            entry["is_secret"] = bool(row[5])
         orders.append(entry)
     conn.close()
     return {"orders": orders}
@@ -2528,7 +2667,7 @@ def get_guest_history(
     session_start_utc = _get_session_info(cursor)["effective_start_utc"]
     cursor.execute(
         "SELECT COUNT(*) FROM orders WHERE guest_id = ? AND status != 'rejected' "
-        "AND timestamp >= ?",
+        "AND COALESCE(is_secret, 0) = 0 AND timestamp >= ?",
         (guest_id, session_start_utc),
     )
     today_count = cursor.fetchone()[0]
@@ -2536,7 +2675,7 @@ def get_guest_history(
     base_query = """
         SELECT orders.id,
                COALESCE(orders.custom_item, orders.item_name_snapshot, menu.item_name, 'Removed Drink'),
-               orders.timestamp, orders.status, orders.reject_reason
+               orders.timestamp, orders.status, orders.reject_reason, COALESCE(orders.is_secret, 0)
         FROM orders
         JOIN guests ON orders.guest_id = guests.id
         LEFT JOIN menu ON orders.menu_id = menu.id
@@ -2558,6 +2697,7 @@ def get_guest_history(
             "time": _utc_to_eastern_str(row[2], "%m/%d %H:%M"),
             "status": row[3],
             "reject_reason": row[4],
+            "is_secret": bool(row[5]),
         }
         for row in cursor.fetchall()
     ]
@@ -2783,7 +2923,7 @@ def _compute_all_time_records(cursor, reset_hour: int) -> list:
         FROM orders
         JOIN guests ON orders.guest_id = guests.id
         LEFT JOIN menu ON orders.menu_id = menu.id
-        WHERE orders.status != 'rejected'
+        WHERE orders.status != 'rejected' AND COALESCE(orders.is_secret, 0) = 0
         """
     )
     rows = cursor.fetchall()
@@ -2896,7 +3036,7 @@ def get_stats():
         """
         SELECT guests.name, COUNT(orders.id) as count
         FROM orders JOIN guests ON orders.guest_id = guests.id
-        WHERE orders.status != 'rejected' AND orders.timestamp >= ?
+        WHERE orders.status != 'rejected' AND COALESCE(orders.is_secret, 0) = 0 AND orders.timestamp >= ?
         GROUP BY guests.id ORDER BY count DESC LIMIT 5
         """,
         (session_start_utc,),
@@ -2907,7 +3047,7 @@ def get_stats():
         """
         SELECT guests.name, COUNT(orders.id) as count
         FROM orders JOIN guests ON orders.guest_id = guests.id
-        WHERE orders.status != 'rejected'
+        WHERE orders.status != 'rejected' AND COALESCE(orders.is_secret, 0) = 0
         GROUP BY guests.id ORDER BY count DESC LIMIT 5
         """
     )
@@ -2918,7 +3058,7 @@ def get_stats():
         SELECT COALESCE(orders.custom_item, orders.item_name_snapshot, menu.item_name, 'Removed Drink') as drink_name,
                COUNT(orders.id) as count
         FROM orders LEFT JOIN menu ON orders.menu_id = menu.id
-        WHERE orders.status != 'rejected'
+        WHERE orders.status != 'rejected' AND COALESCE(orders.is_secret, 0) = 0
         GROUP BY drink_name ORDER BY count DESC LIMIT 5
         """
     )
@@ -2931,7 +3071,8 @@ def get_stats():
         """
         SELECT guests.name, orders.reject_reason
         FROM orders JOIN guests ON orders.guest_id = guests.id
-        WHERE orders.status = 'rejected' AND orders.reject_reason IS NOT NULL AND orders.reject_reason != ''
+        WHERE orders.status = 'rejected' AND COALESCE(orders.is_secret, 0) = 0
+          AND orders.reject_reason IS NOT NULL AND orders.reject_reason != ''
           AND orders.timestamp >= ?
         """,
         (session_start_utc,),
@@ -2942,7 +3083,7 @@ def get_stats():
         """
         SELECT guests.name, COUNT(orders.id) as cnt
         FROM orders JOIN guests ON orders.guest_id = guests.id
-        WHERE orders.status = 'rejected' AND orders.timestamp >= ?
+        WHERE orders.status = 'rejected' AND COALESCE(orders.is_secret, 0) = 0 AND orders.timestamp >= ?
         GROUP BY guests.id ORDER BY cnt DESC
         """,
         (session_start_utc,),
@@ -2962,7 +3103,7 @@ def get_stats():
                menu.category
         FROM orders LEFT JOIN guests ON orders.guest_id = guests.id
         LEFT JOIN menu ON orders.menu_id = menu.id
-        WHERE orders.status != 'rejected' AND orders.timestamp >= ?
+        WHERE orders.status != 'rejected' AND COALESCE(orders.is_secret, 0) = 0 AND orders.timestamp >= ?
         ORDER BY orders.timestamp ASC, orders.id ASC
         """,
         (session_start_utc,),
