@@ -28,7 +28,7 @@ load_dotenv(os.path.join(BASE_DIR, ".env"))
 app = FastAPI()
 security = HTTPBasic()
 
-active_event = {"id": None, "type": None, "expires": 0}
+active_event = {"id": None, "type": None, "expires": 0, "meta": None}
 tunnel_process = None
 active_game_status = "Checking schedule..."
 active_team = "none"
@@ -446,6 +446,13 @@ class RoundOrderRequest(BaseModel):
     access_code: Optional[str] = None
 
 
+class BartenderRoundRequest(BaseModel):
+    menu_id: int
+    guest_ids: List[int] = []
+    extra_count: int = 0
+    order_note: Optional[str] = None
+
+
 class MenuItemRequest(BaseModel):
     item_name: str
     category: str
@@ -552,6 +559,24 @@ def serve_qr():
     return FileResponse(os.path.join(BASE_DIR, "qrcode_mafiabasementbar.com.png"))
 
 
+def _trigger_shot_time_event(count: int, item_name: str, recipients: List[str], extra_count: int):
+    """Flash a celebratory SHOT TIME! overlay on the TV dashboard for rounds of 3+ shots."""
+    if count < 3:
+        return
+    # Never interrupt an active Sabres Goal or Bills Touchdown celebration
+    if time.time() < active_event["expires"] and active_event["type"] in ("goal", "touchdown"):
+        return
+    active_event["id"] = str(time.time())
+    active_event["type"] = "shot_time"
+    active_event["expires"] = time.time() + 8
+    active_event["meta"] = {
+        "count": count,
+        "item_name": item_name,
+        "recipients": recipients,
+        "extra_count": extra_count,
+    }
+
+
 # --- Event, Theme & Settings Routes ---
 @app.get("/api/event/current")
 def get_current_event():
@@ -560,10 +585,11 @@ def get_current_event():
     conn.close()
 
     effective_team = active_team if theme_override == "auto" else theme_override
-    resp = {"event": None, "id": None, "team": effective_team}
+    resp = {"event": None, "id": None, "team": effective_team, "meta": None}
     if time.time() < active_event["expires"]:
         resp["event"] = active_event["type"]
         resp["id"] = active_event["id"]
+        resp["meta"] = active_event.get("meta")
     return resp
 
 
@@ -572,6 +598,7 @@ def trigger_event(event_type: str, user: str = Depends(verify_bartender)):
     active_event["id"] = str(time.time())
     active_event["type"] = event_type
     active_event["expires"] = time.time() + 60
+    active_event["meta"] = None
     try:
         url = None
         if event_type == "goal":
@@ -2199,29 +2226,133 @@ def serve_round(round_id: str, user: str = Depends(verify_bartender)):
     cursor = conn.cursor()
 
     cursor.execute(
-        "SELECT menu_id, COUNT(id) FROM orders "
-        "WHERE round_id = ? AND status = 'pending' AND keg_history_id IS NULL GROUP BY menu_id",
+        """
+        SELECT orders.menu_id,
+               COALESCE(orders.custom_item, orders.item_name_snapshot, menu.item_name, 'Shots'),
+               guests.name,
+               orders.keg_history_id
+        FROM orders
+        LEFT JOIN guests ON orders.guest_id = guests.id
+        LEFT JOIN menu ON orders.menu_id = menu.id
+        WHERE orders.round_id = ? AND orders.status = 'pending'
+        ORDER BY orders.id ASC
+        """,
         (round_id,),
     )
-    menu_counts = cursor.fetchall()
+    pending_rows = cursor.fetchall()
 
     cursor.execute(
         "UPDATE orders SET status = 'served' WHERE round_id = ? AND status = 'pending'",
         (round_id,),
     )
     served_total = cursor.rowcount
+    item_label = "Shots"
+    recipients = []
+    extra_cnt = 0
     if served_total > 0:
-        for m_id, cnt in menu_counts:
-            if m_id and cnt > 0:
-                cursor.execute(
-                    "UPDATE menu SET current_pours = MAX(0, current_pours - ?) "
-                    "WHERE id = ? AND current_pours IS NOT NULL",
-                    (cnt, m_id),
-                )
+        menu_counts = {}
+        for m_id, i_name, g_name, kh_id in pending_rows:
+            if i_name:
+                item_label = i_name
+            if g_name:
+                recipients.append(g_name)
+            else:
+                extra_cnt += 1
+            if m_id and kh_id is None:
+                menu_counts[m_id] = menu_counts.get(m_id, 0) + 1
+        for m_id, cnt in menu_counts.items():
+            cursor.execute(
+                "UPDATE menu SET current_pours = MAX(0, current_pours - ?) "
+                "WHERE id = ? AND current_pours IS NOT NULL",
+                (cnt, m_id),
+            )
 
     conn.commit()
     conn.close()
+
+    if served_total >= 3:
+        _trigger_shot_time_event(served_total, item_label, recipients, extra_cnt)
+
     return {"message": f"Round served ({served_total})!", "served": served_total}
+
+
+@app.post("/api/rounds/log")
+def bartender_log_round(req: BartenderRoundRequest, user: str = Depends(verify_bartender)):
+    """Bartender quick-log for spontaneous group shots poured right at the bar."""
+    extra_count = max(0, int(req.extra_count or 0))
+    clean_note = req.order_note.strip() if req.order_note else None
+
+    conn = get_db()
+    cursor = conn.cursor()
+
+    cursor.execute(
+        "SELECT item_name, current_pours, abv, calories FROM menu WHERE id = ?",
+        (req.menu_id,),
+    )
+    m_row = cursor.fetchone()
+    if not m_row:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Drink not found")
+    snap_name, current_pours, snap_abv, snap_cal = m_row
+
+    seen = set()
+    tagged = []
+    for gid in req.guest_ids or []:
+        if gid in seen:
+            continue
+        seen.add(gid)
+        cursor.execute("SELECT id, name FROM guests WHERE id = ?", (gid,))
+        g_row = cursor.fetchone()
+        if g_row:
+            tagged.append((g_row[0], g_row[1]))
+
+    total_shots = len(tagged) + extra_count
+    if total_shots < 1:
+        conn.close()
+        raise HTTPException(status_code=400, detail="Pick at least 1 guest or extra pour")
+    if total_shots > 20:
+        conn.close()
+        raise HTTPException(status_code=400, detail="Max 20 shots per logged round")
+
+    round_id = "round-" + secrets.token_hex(4)
+    all_slots = [gid for gid, _ in tagged] + [None] * extra_count
+    for idx, rec_gid in enumerate(all_slots):
+        cursor.execute(
+            "INSERT INTO orders (guest_id, menu_id, status, custom_item, order_note, custom_abv, custom_calories, "
+            "item_name_snapshot, abv_snapshot, calories_snapshot, round_id) "
+            "VALUES (?, ?, 'served', NULL, ?, NULL, NULL, ?, ?, ?, ?)",
+            (
+                rec_gid,
+                req.menu_id,
+                clean_note if idx == 0 else None,
+                snap_name,
+                snap_abv,
+                snap_cal,
+                round_id,
+            ),
+        )
+
+    if current_pours is not None:
+        cursor.execute(
+            "UPDATE menu SET current_pours = MAX(0, current_pours - ?) "
+            "WHERE id = ? AND current_pours IS NOT NULL",
+            (total_shots, req.menu_id),
+        )
+
+    conn.commit()
+    conn.close()
+
+    recipients = [name for _, name in tagged]
+    if total_shots >= 3:
+        _trigger_shot_time_event(total_shots, snap_name, recipients, extra_count)
+
+    return {
+        "status": "success",
+        "round_id": round_id,
+        "served": total_shots,
+        "shot_time_triggered": total_shots >= 3,
+        "message": f"Logged round of {total_shots}× {snap_name}!",
+    }
 
 
 @app.post("/api/rounds/{round_id}/reject")

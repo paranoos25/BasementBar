@@ -81,6 +81,12 @@
         }
         .animate-flash-td { animation: flashTd 0.5s infinite; }
 
+        @keyframes flashShot {
+            0%, 100% { background-color: #78350f; }
+            50% { background-color: #991b1b; }
+        }
+        .animate-flash-shot { animation: flashShot 0.6s infinite; }
+
         @keyframes zoomBounce {
             0%, 100% { transform: scale(1); }
             50% { transform: scale(1.15); }
@@ -346,6 +352,30 @@
                                 </div>
                                 <h1 class="text-[11vw] leading-none font-black text-white italic tracking-tighter drop-shadow-[0_0_60px_rgba(59,130,246,1)] border-white">TOUCHDOWN!</h1>
                                 <h2 class="text-[9vw] font-bold text-blue-300 mt-12 tracking-widest shadow-black drop-shadow-lg animate-pulse">GO BILLS!</h2>
+                            </div>
+                        `;
+                    } else if (data.event === 'shot_time') {
+                        const meta = data.meta || {};
+                        const cnt = meta.count || 3;
+                        const drinkName = escapeDashHtml(meta.item_name || 'Shots');
+                        const crew = (meta.recipients || []).map(n => escapeDashHtml(n));
+                        if (meta.extra_count && meta.extra_count > 0) {
+                            crew.push(`+${meta.extra_count} Extra`);
+                        }
+                        const crewLine = crew.length > 0
+                            ? `<div class="mt-8 bg-black/55 border-4 border-amber-400/80 rounded-3xl px-10 py-5 text-4xl font-black text-amber-200 tracking-wide max-w-[90%] shadow-2xl">${crew.join(' &nbsp;•&nbsp; ')}</div>`
+                            : '';
+                        overlay.className = 'absolute inset-0 z-50 flex items-center justify-center animate-flash-shot transition-opacity duration-300 opacity-100 p-8 overflow-hidden';
+                        overlay.innerHTML = `
+                            <div class="text-center flex flex-col items-center justify-center w-full">
+                                <div class="flex gap-12 mb-8 items-center justify-center">
+                                    <div class="text-[10vw] leading-none animate-bounce">🥃</div>
+                                    <div class="text-[12vw] leading-none animate-pulse drop-shadow-2xl">🔥</div>
+                                    <div class="text-[10vw] leading-none animate-bounce">🥃</div>
+                                </div>
+                                <h1 class="text-[13vw] leading-none font-black text-white italic tracking-tight drop-shadow-[0_0_60px_rgba(251,191,36,1)] animate-zoom-bounce">SHOT TIME!</h1>
+                                <h2 class="text-[5.5vw] font-black text-amber-300 mt-8 uppercase tracking-widest drop-shadow-lg">${cnt}× ${drinkName}</h2>
+                                ${crewLine}
                             </div>
                         `;
                     } else {

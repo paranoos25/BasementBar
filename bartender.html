@@ -155,6 +155,7 @@
             <div class="p-5 rounded-2xl flex-1 flex flex-col overflow-hidden shadow-lg themed-panel">
                 <div class="flex justify-between items-center border-b border-gray-700/50 pb-3 mb-4 shrink-0">
                     <h2 class="text-2xl font-bold themed-title-1 drop-shadow-md">Active Orders</h2>
+                    <button onclick="openBartenderRoundModal()" class="bg-amber-600 hover:bg-amber-500 text-white px-3.5 py-1.5 rounded-xl font-black text-sm transition shadow-md border border-amber-400/70 flex items-center gap-1.5" title="Log spontaneous group shots poured right at the bar">🥃 Group Shot</button>
                 </div>
                 <div id="order-queue" class="flex-1 overflow-y-auto grid grid-cols-1 md:grid-cols-2 gap-4 pr-2 content-start pb-4"></div>
             </div>
@@ -576,6 +577,77 @@
                 <div class="flex justify-end gap-2 pt-2 border-t border-gray-800">
                     <button type="button" onclick="closeLogPastKegModal()" class="bg-gray-800 hover:bg-gray-700 text-gray-200 px-4 py-2.5 rounded-xl text-sm font-bold border border-gray-700 transition">Cancel</button>
                     <button type="button" id="past-keg-submit-btn" onclick="submitLogPastKeg()" class="bg-amber-600 hover:bg-amber-500 text-white px-5 py-2.5 rounded-xl text-sm font-black transition shadow-lg">🪦 Add to Keg Graveyard</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ========================================== -->
+    <!-- MODAL: BARTENDER QUICK GROUP SHOT LOGGER   -->
+    <!-- ========================================== -->
+    <div id="bartender-round-modal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm items-center justify-center p-4">
+        <div class="bg-gray-900 border-2 border-amber-500/80 rounded-2xl shadow-2xl w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden">
+            <div class="flex items-center justify-between px-5 py-4 border-b border-gray-800 bg-gradient-to-r from-amber-950/80 to-red-950/60 shrink-0">
+                <div>
+                    <h2 class="text-xl font-black text-amber-300">🥃 Pour a Group Shot</h2>
+                    <p class="text-xs text-gray-300 mt-0.5">Logs immediately, deducts stock, credits tabs — 3+ triggers TV SHOT TIME!</p>
+                </div>
+                <button type="button" onclick="closeBartenderRoundModal()" class="text-gray-400 hover:text-white bg-gray-800 border border-gray-700 rounded-lg px-2.5 py-1 text-sm font-bold">✕</button>
+            </div>
+
+            <div class="p-5 space-y-4 overflow-y-auto flex-1">
+                <div>
+                    <label class="block text-xs font-bold uppercase tracking-wider text-amber-300 mb-1.5">1. Bottle / Shot</label>
+                    <select id="bt-round-shot-select" onchange="updateBartenderRoundSummary()" class="w-full bg-gray-800 text-white text-sm font-bold rounded-xl px-3 py-2.5 border border-gray-600 focus:outline-none focus:border-amber-400"></select>
+                </div>
+
+                <div>
+                    <label class="block text-xs font-bold uppercase tracking-wider text-amber-300 mb-2">2. Who's Taking One? (Optional)</label>
+
+                    <div id="bt-round-tonight-sec" class="mb-3 hidden">
+                        <div class="text-[11px] font-bold uppercase tracking-wider text-gray-400 mb-1.5">Here Tonight</div>
+                        <div id="bt-round-tonight-chips" class="flex flex-wrap gap-2"></div>
+                    </div>
+
+                    <div id="bt-round-regulars-sec" class="mb-3 hidden">
+                        <div class="text-[11px] font-bold uppercase tracking-wider text-gray-500 mb-1.5">Other Regulars</div>
+                        <div id="bt-round-regulars-chips" class="flex flex-wrap gap-1.5"></div>
+                    </div>
+
+                    <div class="bg-gray-800/80 border border-gray-700 rounded-xl p-3 space-y-2.5">
+                        <div class="flex items-center justify-between">
+                            <div>
+                                <div class="text-sm font-bold text-gray-200">Untagged / Bar Pours</div>
+                                <div class="text-[11px] text-gray-400">Counts toward bottle stock & Liquid Diet</div>
+                            </div>
+                            <div class="flex items-center gap-2">
+                                <button type="button" onclick="adjustBartenderRoundExtras(-1)" class="w-8 h-8 rounded-lg bg-gray-900 hover:bg-gray-700 border border-gray-600 text-white font-black text-base transition">−</button>
+                                <span id="bt-round-extra-count" class="text-lg font-black text-amber-300 w-7 text-center">0</span>
+                                <button type="button" onclick="adjustBartenderRoundExtras(1)" class="w-8 h-8 rounded-lg bg-gray-900 hover:bg-gray-700 border border-gray-600 text-white font-black text-base transition">+</button>
+                            </div>
+                        </div>
+                        <div class="flex items-center gap-1.5 pt-1 border-t border-gray-700/60">
+                            <span class="text-[10px] uppercase tracking-wider text-gray-400 font-bold mr-1">Quick Count:</span>
+                            <button type="button" onclick="setBartenderRoundExtras(2)" class="bg-gray-900 hover:bg-amber-900/50 text-gray-200 hover:text-amber-300 border border-gray-600 px-2.5 py-1 rounded-lg text-xs font-bold transition">2</button>
+                            <button type="button" onclick="setBartenderRoundExtras(3)" class="bg-gray-900 hover:bg-amber-900/50 text-gray-200 hover:text-amber-300 border border-gray-600 px-2.5 py-1 rounded-lg text-xs font-bold transition">3</button>
+                            <button type="button" onclick="setBartenderRoundExtras(4)" class="bg-gray-900 hover:bg-amber-900/50 text-gray-200 hover:text-amber-300 border border-gray-600 px-2.5 py-1 rounded-lg text-xs font-bold transition">4</button>
+                            <button type="button" onclick="setBartenderRoundExtras(6)" class="bg-gray-900 hover:bg-amber-900/50 text-gray-200 hover:text-amber-300 border border-gray-600 px-2.5 py-1 rounded-lg text-xs font-bold transition">6</button>
+                            <button type="button" onclick="setBartenderRoundExtras(0)" class="ml-auto bg-gray-900 hover:bg-gray-700 text-gray-400 border border-gray-700 px-2 py-1 rounded-lg text-xs font-bold transition">Clear</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div>
+                    <label class="block text-xs font-bold uppercase tracking-wider text-gray-400 mb-1.5">3. Note (Optional)</label>
+                    <input type="text" id="bt-round-note" placeholder="e.g. Touchdown shots, birthday round..." class="w-full bg-gray-800 text-white text-sm rounded-xl px-3 py-2 border border-gray-600 focus:outline-none focus:border-amber-400">
+                </div>
+            </div>
+
+            <div class="px-5 py-4 border-t border-gray-800 bg-gray-950/80 shrink-0 space-y-2">
+                <div id="bt-round-summary" class="text-xs text-gray-300 text-center font-medium"></div>
+                <div class="flex gap-2">
+                    <button type="button" onclick="closeBartenderRoundModal()" class="bg-gray-800 hover:bg-gray-700 text-gray-200 px-4 py-2.5 rounded-xl text-sm font-bold border border-gray-700 transition">Cancel</button>
+                    <button id="bt-round-submit-btn" type="button" onclick="submitBartenderRound()" class="flex-1 bg-amber-600 hover:bg-amber-500 text-white px-5 py-2.5 rounded-xl text-sm font-black transition shadow-lg">🥃 Log Round</button>
                 </div>
             </div>
         </div>
@@ -2809,10 +2881,218 @@
             loadGuests(true);
         }
 
+        // --- Bartender Quick Group Shot Modal ---
+        let btRoundModalOpen = false;
+        let btRoundSelectedGuestIds = new Set();
+        let btRoundExtraCount = 0;
+        let btRoundRosterCache = { tonight: [], regulars: [] };
+        let btRoundSubmitting = false;
+
+        function openBartenderRoundModal() {
+            const activeItems = (adminMenuCache || []).filter(m => !m.is_archived);
+            const shots = activeItems
+                .filter(d => d.category === 'Shot' || d.category === 'Liquor' || d.container === 'Liquor')
+                .sort((a, b) => (a.category === 'Shot' ? 0 : 1) - (b.category === 'Shot' ? 0 : 1) || (a.item_name || '').localeCompare(b.item_name || ''));
+            const others = activeItems
+                .filter(d => !(d.category === 'Shot' || d.category === 'Liquor' || d.container === 'Liquor'))
+                .sort((a, b) => (a.item_name || '').localeCompare(b.item_name || ''));
+
+            if (activeItems.length === 0) {
+                alert("No active drinks on the menu yet!");
+                return;
+            }
+
+            const fmtOpt = (d) => {
+                let extra = [];
+                if (d.abv) extra.push(d.abv);
+                if (d.current_pours !== null && d.current_pours !== undefined) extra.push(`${d.current_pours} left`);
+                const suffix = extra.length ? ` (${escapeHtml(extra.join(' • '))})` : '';
+                return `<option value="${d.id}">${escapeHtml(d.item_name)}${suffix}</option>`;
+            };
+
+            const sel = document.getElementById('bt-round-shot-select');
+            let html = '';
+            if (shots.length > 0) {
+                html += `<optgroup label="🥃 Shots & Liquor">${shots.map(fmtOpt).join('')}</optgroup>`;
+            }
+            if (others.length > 0) {
+                html += `<optgroup label="🍻 Other Menu Drinks">${others.map(fmtOpt).join('')}</optgroup>`;
+            }
+            sel.innerHTML = html;
+
+            btRoundSelectedGuestIds = new Set();
+            btRoundExtraCount = 0;
+            btRoundSubmitting = false;
+            btRoundModalOpen = true;
+
+            document.getElementById('bt-round-note').value = '';
+            document.getElementById('bt-round-extra-count').innerText = '0';
+
+            const modal = document.getElementById('bartender-round-modal');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+
+            renderBartenderRoundRoster();
+            updateBartenderRoundSummary();
+
+            fetch('/api/guests/roster')
+                .then(r => r.json())
+                .then(data => {
+                    btRoundRosterCache = {
+                        tonight: data.tonight || [],
+                        regulars: data.regulars || []
+                    };
+                    renderBartenderRoundRoster();
+                    updateBartenderRoundSummary();
+                })
+                .catch(() => {});
+        }
+
+        function closeBartenderRoundModal() {
+            btRoundModalOpen = false;
+            const modal = document.getElementById('bartender-round-modal');
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+        }
+
+        function toggleBartenderRoundGuest(gid) {
+            if (btRoundSelectedGuestIds.has(gid)) {
+                btRoundSelectedGuestIds.delete(gid);
+            } else {
+                if (btRoundSelectedGuestIds.size + btRoundExtraCount >= 20) return;
+                btRoundSelectedGuestIds.add(gid);
+            }
+            renderBartenderRoundRoster();
+            updateBartenderRoundSummary();
+        }
+
+        function adjustBartenderRoundExtras(delta) {
+            if (delta > 0 && btRoundSelectedGuestIds.size + btRoundExtraCount >= 20) return;
+            btRoundExtraCount = Math.max(0, Math.min(20, btRoundExtraCount + delta));
+            document.getElementById('bt-round-extra-count').innerText = String(btRoundExtraCount);
+            updateBartenderRoundSummary();
+        }
+
+        function setBartenderRoundExtras(val) {
+            const maxAllowed = Math.max(0, 20 - btRoundSelectedGuestIds.size);
+            btRoundExtraCount = Math.max(0, Math.min(maxAllowed, val));
+            document.getElementById('bt-round-extra-count').innerText = String(btRoundExtraCount);
+            updateBartenderRoundSummary();
+        }
+
+        function renderBartenderRoundRoster() {
+            const renderChip = (g, compact = false) => {
+                const active = btRoundSelectedGuestIds.has(g.id);
+                const cls = active
+                    ? 'bg-amber-600 text-white border-amber-300 shadow'
+                    : (compact
+                        ? 'bg-gray-800/80 text-gray-300 border-gray-700 hover:border-amber-500/70'
+                        : 'bg-gray-800 text-gray-200 border-gray-600 hover:border-amber-400');
+                const sizeCls = compact ? 'px-2.5 py-1 text-xs' : 'px-3 py-1.5 text-sm';
+                return `<button type="button" onclick="toggleBartenderRoundGuest(${g.id})" class="${sizeCls} rounded-xl border font-bold transition ${cls}">${active ? '✓ ' : '+ '}${escapeHtml(g.name)}</button>`;
+            };
+
+            const tSec = document.getElementById('bt-round-tonight-sec');
+            const tEl = document.getElementById('bt-round-tonight-chips');
+            if (btRoundRosterCache.tonight.length > 0) {
+                tSec.classList.remove('hidden');
+                tEl.innerHTML = btRoundRosterCache.tonight.map(g => renderChip(g, false)).join('');
+            } else {
+                tSec.classList.add('hidden');
+                tEl.innerHTML = '';
+            }
+
+            const rSec = document.getElementById('bt-round-regulars-sec');
+            const rEl = document.getElementById('bt-round-regulars-chips');
+            if (btRoundRosterCache.regulars.length > 0) {
+                rSec.classList.remove('hidden');
+                rEl.innerHTML = btRoundRosterCache.regulars.map(g => renderChip(g, true)).join('');
+            } else {
+                rSec.classList.add('hidden');
+                rEl.innerHTML = '';
+            }
+        }
+
+        function updateBartenderRoundSummary() {
+            const sel = document.getElementById('bt-round-shot-select');
+            const sumEl = document.getElementById('bt-round-summary');
+            const btn = document.getElementById('bt-round-submit-btn');
+            if (!sel || !sumEl || !btn) return;
+
+            const allRoster = [...btRoundRosterCache.tonight, ...btRoundRosterCache.regulars];
+            const names = [];
+            btRoundSelectedGuestIds.forEach(gid => {
+                const g = allRoster.find(x => x.id === gid);
+                if (g) names.push(g.name);
+            });
+            if (btRoundExtraCount > 0) names.push(`+${btRoundExtraCount} Bar Pour${btRoundExtraCount === 1 ? '' : 's'}`);
+
+            const total = btRoundSelectedGuestIds.size + btRoundExtraCount;
+            const itemObj = adminMenuCache.find(d => d.id === parseInt(sel.value, 10));
+            const itemName = itemObj ? itemObj.item_name : 'shots';
+
+            if (total === 0) {
+                sumEl.innerText = 'Tap guests above or pick a quick count';
+                btn.disabled = true;
+                btn.className = 'flex-1 bg-gray-700 text-gray-400 px-5 py-2.5 rounded-xl text-sm font-black cursor-not-allowed';
+                btn.innerText = '🥃 Pick Drinkers or Count';
+                return;
+            }
+
+            const tvTag = total >= 3 ? ' • 📺 Triggers SHOT TIME! on TV' : '';
+            sumEl.innerText = `${total}× ${itemName} (${names.join(', ')})${tvTag}`;
+            btn.disabled = btRoundSubmitting;
+            btn.className = 'flex-1 bg-amber-600 hover:bg-amber-500 text-white px-5 py-2.5 rounded-xl text-sm font-black transition shadow-lg';
+            btn.innerText = btRoundSubmitting ? 'Logging...' : `🥃 Pour & Log Round (${total})`;
+        }
+
+        function submitBartenderRound() {
+            if (btRoundSubmitting) return;
+            const sel = document.getElementById('bt-round-shot-select');
+            const menuId = parseInt(sel.value, 10);
+            const total = btRoundSelectedGuestIds.size + btRoundExtraCount;
+            if (isNaN(menuId) || total < 1) return;
+
+            btRoundSubmitting = true;
+            updateBartenderRoundSummary();
+
+            const noteVal = document.getElementById('bt-round-note').value.trim() || null;
+
+            fetch('/api/rounds/log', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    menu_id: menuId,
+                    guest_ids: Array.from(btRoundSelectedGuestIds),
+                    extra_count: btRoundExtraCount,
+                    order_note: noteVal
+                })
+            })
+            .then(async res => {
+                if (!res.ok) {
+                    const err = await res.json().catch(() => ({}));
+                    throw new Error(err.detail || 'Failed to log round');
+                }
+                return res.json();
+            })
+            .then(() => {
+                btRoundSubmitting = false;
+                closeBartenderRoundModal();
+                loadDashboardData(true);
+                loadMenuAdmin();
+            })
+            .catch(err => {
+                btRoundSubmitting = false;
+                updateBartenderRoundSummary();
+                alert(err.message || 'Error logging group round');
+            });
+        }
+
         document.addEventListener('keydown', (e) => {
             if (e.key === 'Escape') {
                 if (swapKegItemId !== null) closeSwapKegModal();
                 if (pastKegModalOpen) closeLogPastKegModal();
+                if (btRoundModalOpen) closeBartenderRoundModal();
             }
         });
 
