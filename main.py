@@ -2429,6 +2429,7 @@ def delete_order(order_id: int, user: str = Depends(verify_bartender)):
 def get_guests(user: str = Depends(verify_bartender)):
     conn = get_db()
     cursor = conn.cursor()
+    session_start_utc = _get_session_info(cursor)["effective_start_utc"]
     cursor.execute(
         """
         SELECT g.id, g.name, g.device_id, g.is_cut_off,
@@ -2437,10 +2438,13 @@ def get_guests(user: str = Depends(verify_bartender)):
                COALESCE(g.user_agent, 'Unknown'),
                COALESCE(g.aliases, ''),
                (SELECT COUNT(*) FROM orders o WHERE o.guest_id = g.id AND o.status != 'rejected') AS order_count,
-               1 + (SELECT COUNT(*) FROM guest_devices gd WHERE gd.guest_id = g.id) AS device_count
+               1 + (SELECT COUNT(*) FROM guest_devices gd WHERE gd.guest_id = g.id) AS device_count,
+               (SELECT COUNT(*) FROM orders o WHERE o.guest_id = g.id AND o.status != 'rejected' AND o.timestamp >= ?) AS tonight_count,
+               (SELECT MAX(o.timestamp) FROM orders o WHERE o.guest_id = g.id AND o.status != 'rejected') AS last_order_ts
         FROM guests g
         ORDER BY LOWER(g.name) ASC, g.id ASC
-        """
+        """,
+        (session_start_utc,),
     )
     guests = [
         {
@@ -2454,6 +2458,9 @@ def get_guests(user: str = Depends(verify_bartender)):
             "aliases": row[7],
             "order_count": row[8] or 0,
             "device_count": row[9] or 1,
+            "tonight_count": row[10] or 0,
+            "last_order_ts": row[11] or "",
+            "last_order": _utc_to_eastern_str(row[11], "%b %d, %I:%M %p") if row[11] else None,
         }
         for row in cursor.fetchall()
     ]

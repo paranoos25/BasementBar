@@ -81,6 +81,11 @@
                     📦 Menu & Inventory
                     <span id="nav-menu-count" class="bg-gray-800 text-gray-300 text-xs px-2 py-0.5 rounded-full border border-gray-700">0</span>
                 </button>
+                <button id="tab-btn-guests" onclick="switchTab('guests')" class="px-4 py-1.5 rounded-lg font-bold text-sm transition text-gray-400 hover:text-white flex items-center gap-2">
+                    👥 Guests
+                    <span id="nav-guests-count" class="bg-gray-800 text-gray-300 text-xs px-2 py-0.5 rounded-full border border-gray-700">0</span>
+                    <span id="nav-dupes-badge" class="hidden bg-amber-500 text-gray-950 text-[10px] px-1.5 py-0.5 rounded-full font-black" title="Potential duplicate guests detected">⚠️</span>
+                </button>
                 <button id="tab-btn-graveyard" onclick="switchTab('graveyard')" class="px-4 py-1.5 rounded-lg font-bold text-sm transition text-gray-400 hover:text-white flex items-center gap-2">
                     🪦 Keg Graveyard
                     <span id="nav-graveyard-count" class="bg-gray-800 text-gray-300 text-xs px-2 py-0.5 rounded-full border border-gray-700">0</span>
@@ -146,7 +151,7 @@
     </div>
 
     <!-- ========================================== -->
-    <!-- TAB 1: LIVE BAR (ACTIVE ORDERS & GUESTS)   -->
+    <!-- TAB 1: LIVE BAR (ACTIVE ORDERS & POURS)    -->
     <!-- ========================================== -->
     <div id="view-live" class="grid grid-cols-1 lg:grid-cols-3 gap-6 flex-1 min-h-0 overflow-hidden">
 
@@ -161,29 +166,14 @@
             </div>
         </div>
 
-        <!-- Right Side: Recent Pours and Guest Directory -->
-        <div class="flex flex-col gap-6 h-full overflow-hidden">
-
-            <!-- Recent Pours -->
+        <!-- Right Side: Full-Height Recent Pours -->
+        <div class="flex flex-col h-full overflow-hidden">
             <div class="p-5 rounded-2xl flex-1 flex flex-col overflow-hidden shadow-lg themed-panel">
                 <div class="flex justify-between items-center border-b border-gray-700/50 pb-3 mb-4 shrink-0">
                     <h2 class="text-2xl font-bold themed-title-3 drop-shadow-md">Recent Pours</h2>
                     <input type="date" id="global-history-date" onchange="loadDashboardData(true)" class="bg-gray-800 text-white rounded-md px-2 py-1.5 text-sm border border-gray-600 focus:outline-none cursor-pointer">
                 </div>
                 <div id="order-history" class="space-y-3 overflow-y-auto flex-1 pr-2 pb-2"></div>
-            </div>
-
-            <!-- Guest Directory -->
-            <div class="p-5 rounded-2xl flex-1 flex flex-col overflow-hidden shadow-lg themed-panel">
-                <div id="guest-box-title" class="flex justify-between items-center border-b border-gray-700/50 pb-3 mb-4 shrink-0">
-                    <h2 class="text-2xl font-bold themed-title-4 drop-shadow-md">Guest Directory</h2>
-                    <div class="flex items-center gap-2">
-                        <span class="text-xs text-gray-400 font-bold">Passcode:</span>
-                        <input type="text" id="daily-code-input" placeholder="Blank=Open" class="bg-gray-900 text-white border border-gray-600 rounded px-2 py-1 w-20 text-xs text-center focus:outline-none focus:border-blue-500 uppercase">
-                        <button onclick="updateDailyCode()" class="bg-purple-600 hover:bg-purple-500 px-3 py-1 rounded text-xs font-bold shadow transition">Save</button>
-                    </div>
-                </div>
-                <div id="guest-list-container" class="space-y-3 overflow-y-auto flex-1 pr-2 pb-2"></div>
             </div>
         </div>
 
@@ -310,7 +300,66 @@
     </div>
 
     <!-- ========================================== -->
-    <!-- TAB 3: KEG GRAVEYARD (PAST KEGS & STATS)   -->
+    <!-- TAB 3: GUEST DIRECTORY (FULL MANAGER)      -->
+    <!-- ========================================== -->
+    <div id="view-guests" class="hidden flex-1 min-h-0 flex-col overflow-hidden">
+        <div class="p-5 rounded-2xl flex-1 flex flex-col overflow-hidden shadow-lg themed-panel">
+            <!-- Header & Controls -->
+            <div class="flex flex-wrap justify-between items-center gap-3 border-b border-gray-700/50 pb-4 mb-4 shrink-0">
+                <div class="flex flex-wrap items-center gap-3">
+                    <h2 class="text-2xl font-bold themed-title-4 drop-shadow-md">👥 Guest Directory</h2>
+                    <div id="guests-summary-strip" class="flex flex-wrap items-center gap-2 text-xs"></div>
+
+                    <!-- Daily Bar Passcode -->
+                    <div class="flex items-center gap-1.5 bg-gray-900/90 px-3 py-1.5 rounded-xl border border-purple-600/50">
+                        <span class="text-xs text-purple-300 font-bold whitespace-nowrap">🔑 Passcode:</span>
+                        <input type="text" id="daily-code-input" placeholder="Blank=Open" class="bg-gray-800 text-white border border-gray-700 rounded-lg px-2 py-1 w-24 text-xs text-center focus:outline-none focus:border-purple-400 uppercase font-bold">
+                        <button onclick="updateDailyCode()" class="bg-purple-600 hover:bg-purple-500 px-2.5 py-1 rounded-lg text-xs font-bold shadow transition">Save</button>
+                    </div>
+                </div>
+
+                <!-- Search, Filter & Sort -->
+                <div class="flex flex-wrap items-center gap-2 justify-end">
+                    <input type="text" id="guest-search-input" oninput="renderGuestList()" placeholder="Search name, alias, IP..." class="bg-gray-900 text-white px-3 py-2 rounded-xl text-sm border border-gray-600 focus:outline-none focus:border-blue-500 w-48 sm:w-56">
+                    <select id="guest-filter-select" onchange="renderGuestList()" class="bg-gray-900 text-white px-3 py-2 rounded-xl text-sm border border-gray-600 font-bold focus:outline-none focus:border-blue-500 cursor-pointer">
+                        <option value="ALL">All Guests</option>
+                        <option value="TONIGHT">🟢 Here Tonight</option>
+                        <option value="DUPLICATES">⚠️ Potential Duplicates</option>
+                        <option value="MULTI_DEVICE">🔗 Linked Multi-Device</option>
+                        <option value="CUT_OFF">🚫 Cut Off</option>
+                    </select>
+                    <select id="guest-sort-select" onchange="renderGuestList()" class="bg-gray-900 text-white px-3 py-2 rounded-xl text-sm border border-gray-600 font-bold focus:outline-none focus:border-blue-500 cursor-pointer">
+                        <option value="recent">Sort: Most Recent</option>
+                        <option value="name_asc">Sort: Name (A-Z)</option>
+                        <option value="drinks_desc">Sort: Most Drinks (All-Time)</option>
+                        <option value="tonight_desc">Sort: Most Drinks (Tonight)</option>
+                    </select>
+                </div>
+            </div>
+
+            <!-- Master-Detail Split: Guest Roster + Selected Guest Log -->
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 flex-1 min-h-0 overflow-hidden">
+                <!-- Left Pane: Guest Cards -->
+                <div class="lg:col-span-7 flex flex-col min-h-0 overflow-hidden">
+                    <div id="guest-list-container" class="space-y-2.5 overflow-y-auto flex-1 pr-2 pb-4"></div>
+                </div>
+
+                <!-- Right Pane: Guest Profile & Drink History -->
+                <div class="lg:col-span-5 flex flex-col min-h-0 overflow-hidden bg-gray-900/60 border border-gray-700/80 rounded-2xl p-4">
+                    <div id="guest-detail-panel" class="flex-1 flex flex-col min-h-0 overflow-hidden">
+                        <div class="flex-1 flex flex-col items-center justify-center text-center text-gray-500 px-6">
+                            <div class="text-4xl mb-2 opacity-60">👤</div>
+                            <div class="text-base font-bold text-gray-300">Select a guest</div>
+                            <p class="text-xs text-gray-500 mt-1 max-w-xs">Click any guest on the left to view their drink history, device details, or clean up individual orders.</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ========================================== -->
+    <!-- TAB 4: KEG GRAVEYARD (PAST KEGS & STATS)   -->
     <!-- ========================================== -->
     <div id="view-graveyard" class="hidden flex-1 min-h-0 flex-col overflow-hidden">
         <div class="p-5 rounded-2xl flex-1 flex flex-col overflow-hidden shadow-lg themed-panel">
@@ -726,9 +775,11 @@
             activeTab = tab;
             const liveView = document.getElementById('view-live');
             const menuView = document.getElementById('view-menu');
+            const guestsView = document.getElementById('view-guests');
             const graveyardView = document.getElementById('view-graveyard');
             const btnLive = document.getElementById('tab-btn-live');
             const btnMenu = document.getElementById('tab-btn-menu');
+            const btnGuests = document.getElementById('tab-btn-guests');
             const btnGraveyard = document.getElementById('tab-btn-graveyard');
 
             const activeBtn = "px-4 py-1.5 rounded-lg font-bold text-sm transition bg-blue-600 text-white shadow flex items-center gap-2";
@@ -737,11 +788,14 @@
             liveView.classList.add('hidden');
             menuView.classList.add('hidden');
             menuView.classList.remove('flex');
+            guestsView.classList.add('hidden');
+            guestsView.classList.remove('flex');
             graveyardView.classList.add('hidden');
             graveyardView.classList.remove('flex');
 
             btnLive.className = inactiveBtn;
             btnMenu.className = inactiveBtn;
+            btnGuests.className = inactiveBtn;
             btnGraveyard.className = inactiveBtn;
 
             if (tab === 'live') {
@@ -754,6 +808,12 @@
                 btnMenu.className = activeBtn;
                 loadMenuAdmin();
                 loadSpecialsTitle();
+            } else if (tab === 'guests') {
+                guestsView.classList.remove('hidden');
+                guestsView.classList.add('flex');
+                btnGuests.className = activeBtn;
+                loadDailyCode();
+                loadGuests(true);
             } else if (tab === 'graveyard') {
                 graveyardView.classList.remove('hidden');
                 graveyardView.classList.add('flex');
@@ -1518,9 +1578,7 @@
                 `).join('');
             }).catch(() => {});
 
-            if (document.getElementById('guest-box-title').innerText.includes('Guest Directory')) {
-                loadGuests(force);
-            }
+            loadGuests(force);
         }
 
         function serveOrder(orderId, btnEl = null) {
@@ -2879,7 +2937,11 @@
                 return res.json();
             })
             .then(data => {
+                const keptDeviceId = targetDeviceId;
+                const keptName = data.target_name || targetLabel;
                 closeMergeGuestModal();
+                currentGuestDeviceId = keptDeviceId;
+                currentGuestName = keptName;
                 loadDashboardData(true);
                 alert(`✅ Merged into ${data.target_name}! Moved ${data.merged_orders} ${data.merged_orders === 1 ? 'order' : 'orders'} and linked ${data.device_count} devices.`);
             })
@@ -2891,6 +2953,27 @@
             });
         }
 
+        function _getDuplicateNameSet(guests) {
+            const counts = {};
+            for (const g of guests) {
+                const key = (g.name || '').trim().toLowerCase();
+                if (!key) continue;
+                counts[key] = (counts[key] || 0) + 1;
+            }
+            const dupes = new Set();
+            for (const [k, c] of Object.entries(counts)) {
+                if (c > 1) dupes.add(k);
+            }
+            return dupes;
+        }
+
+        function toggleDuplicatesFilter() {
+            const sel = document.getElementById('guest-filter-select');
+            if (!sel) return;
+            sel.value = (sel.value === 'DUPLICATES') ? 'ALL' : 'DUPLICATES';
+            renderGuestList();
+        }
+
         function loadGuests(force = false) {
             fetch('/api/guests').then(res => res.json()).then(data => {
                 const guests = data.guests || [];
@@ -2899,54 +2982,173 @@
                 lastGuestsJson = guestsJson;
                 guestsCache = guests;
 
-                const container = document.getElementById('guest-list-container');
-                if (guests.length === 0) {
-                    container.innerHTML = '<p class="text-gray-500 italic text-base">No guests yet.</p>';
-                    return;
+                const navCount = document.getElementById('nav-guests-count');
+                if (navCount) navCount.textContent = guests.length;
+
+                const dupeSet = _getDuplicateNameSet(guests);
+                const dupeCount = guests.filter(g => dupeSet.has((g.name || '').trim().toLowerCase())).length;
+                const navDupeBadge = document.getElementById('nav-dupes-badge');
+                if (navDupeBadge) {
+                    if (dupeCount > 0) {
+                        navDupeBadge.textContent = `⚠️ ${dupeCount}`;
+                        navDupeBadge.title = `${dupeCount} guest profiles share a duplicate name`;
+                        navDupeBadge.classList.remove('hidden');
+                    } else {
+                        navDupeBadge.classList.add('hidden');
+                    }
                 }
-                container.innerHTML = guests.map((g, idx) => {
-                    let cutoffBtnClass = g.is_cut_off ? 'bg-orange-800 text-orange-200 hover:bg-orange-700' : 'bg-green-700 text-white hover:bg-green-600';
-                    let cutoffText = g.is_cut_off ? 'Cut Off' : 'Active';
 
-                    let ipText = g.ip ? g.ip : 'Local';
-                    let locText = g.loc && g.loc !== 'Local' ? g.loc : '';
-                    let locBadge = locText ? `<span class="bg-gray-700 px-1.5 py-0.5 rounded text-[10px] ml-1 uppercase tracking-wider text-gray-300 border border-gray-600">${escapeHtml(locText)}</span>` : '';
-                    let deviceText = _formatGuestDeviceShort(g.ua);
-                    let orderCount = Number(g.order_count || 0);
-                    let deviceCount = Number(g.device_count || 1);
-                    let linkedBadge = deviceCount > 1
-                        ? `<span class="bg-indigo-900/70 text-indigo-300 border border-indigo-700/70 px-1.5 py-0.5 rounded text-[10px] font-bold">🔗 ${deviceCount} devices</span>`
-                        : '';
-                    let mergeBtn = guests.length > 1
-                        ? `<button onclick="openMergeGuestModalByIdx(${idx})" class="px-2.5 py-3 text-sm font-bold bg-gray-900 hover:bg-indigo-900/60 border-l border-gray-700 transition text-indigo-400" title="Merge duplicate guest into another">🔀</button>`
-                        : '';
+                renderGuestList();
 
-                    return `
-                        <div class="bg-gray-800 hover:bg-gray-700 rounded-xl flex justify-between items-center shadow-sm mb-2 transition overflow-hidden">
-                            <button onclick="viewGuestHistoryByIdx(${idx})" class="flex-1 text-left pl-4 pr-2 py-2 truncate min-w-0">
-                                <div class="flex items-center gap-2 flex-wrap">
-                                    <span class="font-bold text-lg text-gray-200 truncate">${escapeHtml(g.name)}</span>
-                                    <span class="bg-gray-900/80 text-amber-300/90 border border-gray-700 px-1.5 py-0.5 rounded text-[10px] font-bold">${orderCount} ${orderCount === 1 ? 'drink' : 'drinks'}</span>
-                                    ${linkedBadge}
-                                    <span class="text-gray-400 text-xs">View ➔</span>
-                                </div>
-                                ${g.aliases ? `<div class="text-[11px] text-amber-400/90 italic truncate">Formerly: ${escapeHtml(g.aliases)}</div>` : ''}
-                                <div class="text-[11px] text-gray-400 flex items-center gap-1.5">
-                                    <span class="text-blue-400">${escapeHtml(ipText)}</span>
-                                    ${locBadge}
-                                    <span class="text-gray-500">• ${escapeHtml(deviceText)}</span>
-                                </div>
-                            </button>
-                            <div class="flex shrink-0">
-                                <button onclick="editGuestNameByIdx(${idx})" class="px-2.5 py-3 text-sm font-bold bg-gray-900 hover:bg-gray-700 transition text-blue-400" title="Edit Name">✏️</button>
-                                ${mergeBtn}
-                                <button onclick="toggleCutoffByIdx(${idx})" class="px-3 py-3 text-[11px] uppercase tracking-wider font-bold border-l border-r border-gray-700 transition ${cutoffBtnClass}" title="Toggle Cutoff">${cutoffText}</button>
-                                <button onclick="deleteGuestByIdx(${idx})" class="text-red-400 hover:text-red-300 px-2.5 py-3 text-sm font-bold bg-gray-900 hover:bg-gray-700 transition" title="Delete Guest">✕</button>
-                            </div>
-                        </div>
-                    `;
-                }).join('');
+                // Keep right-hand detail panel synced if a guest is selected
+                if (currentGuestDeviceId) {
+                    const match = guests.find(g => g.device_id === currentGuestDeviceId);
+                    if (match) {
+                        currentGuestName = match.name;
+                        const dateVal = document.getElementById('guest-history-date') ? document.getElementById('guest-history-date').value : '';
+                        viewGuestHistory(match.name, match.device_id, dateVal);
+                    } else {
+                        clearGuestSelection();
+                    }
+                }
             }).catch(() => {});
+        }
+
+        function renderGuestList() {
+            const guests = guestsCache || [];
+            const container = document.getElementById('guest-list-container');
+            const summaryStrip = document.getElementById('guests-summary-strip');
+            if (!container) return;
+
+            const dupeSet = _getDuplicateNameSet(guests);
+            const tonightTotal = guests.filter(g => Number(g.tonight_count || 0) > 0).length;
+            const cutOffTotal = guests.filter(g => g.is_cut_off).length;
+            const dupeProfiles = guests.filter(g => dupeSet.has((g.name || '').trim().toLowerCase())).length;
+
+            const filterVal = document.getElementById('guest-filter-select') ? document.getElementById('guest-filter-select').value : 'ALL';
+            const sortVal = document.getElementById('guest-sort-select') ? document.getElementById('guest-sort-select').value : 'recent';
+            const searchVal = document.getElementById('guest-search-input') ? document.getElementById('guest-search-input').value.trim().toLowerCase() : '';
+
+            if (summaryStrip) {
+                const dupeBtnActive = filterVal === 'DUPLICATES'
+                    ? 'bg-amber-500 text-gray-950 border-amber-300'
+                    : 'bg-amber-950/70 hover:bg-amber-900/80 text-amber-300 border-amber-600/70';
+                summaryStrip.innerHTML = `
+                    <span class="bg-gray-900/90 border border-gray-700 px-2.5 py-1 rounded-lg font-bold text-gray-300">${guests.length} Total</span>
+                    <span class="bg-emerald-950/60 border border-emerald-700/60 px-2.5 py-1 rounded-lg font-bold text-emerald-300">🟢 ${tonightTotal} Tonight</span>
+                    ${cutOffTotal > 0 ? `<span class="bg-orange-950/70 border border-orange-700/70 px-2.5 py-1 rounded-lg font-bold text-orange-300">🚫 ${cutOffTotal} Cut Off</span>` : ''}
+                    ${dupeProfiles > 0 ? `<button type="button" onclick="toggleDuplicatesFilter()" class="${dupeBtnActive} border px-2.5 py-1 rounded-lg font-black transition shadow-sm" title="Click to filter potential duplicate profiles">⚠️ ${dupeProfiles} Duplicate Profiles</button>` : ''}
+                `;
+            }
+
+            if (guests.length === 0) {
+                container.innerHTML = '<p class="text-gray-500 italic text-base p-2">No guests yet.</p>';
+                return;
+            }
+
+            // Pair each guest with its original guestsCache index so button handlers stay accurate
+            let list = guests.map((g, idx) => ({ g, idx }));
+
+            if (filterVal === 'TONIGHT') {
+                list = list.filter(({ g }) => Number(g.tonight_count || 0) > 0);
+            } else if (filterVal === 'DUPLICATES') {
+                list = list.filter(({ g }) => dupeSet.has((g.name || '').trim().toLowerCase()));
+            } else if (filterVal === 'MULTI_DEVICE') {
+                list = list.filter(({ g }) => Number(g.device_count || 1) > 1);
+            } else if (filterVal === 'CUT_OFF') {
+                list = list.filter(({ g }) => g.is_cut_off);
+            }
+
+            if (searchVal) {
+                list = list.filter(({ g }) => {
+                    const hay = `${g.name || ''} ${g.aliases || ''} ${g.ip || ''} ${g.ua || ''}`.toLowerCase();
+                    return hay.includes(searchVal);
+                });
+            }
+
+            list.sort((a, b) => {
+                if (filterVal === 'DUPLICATES') {
+                    const nameCmp = (a.g.name || '').localeCompare(b.g.name || '', undefined, { sensitivity: 'base' });
+                    if (nameCmp !== 0) return nameCmp;
+                    return (b.g.order_count || 0) - (a.g.order_count || 0);
+                }
+                if (sortVal === 'name_asc') {
+                    return (a.g.name || '').localeCompare(b.g.name || '', undefined, { sensitivity: 'base' });
+                }
+                if (sortVal === 'drinks_desc') {
+                    return (b.g.order_count || 0) - (a.g.order_count || 0) || (a.g.name || '').localeCompare(b.g.name || '');
+                }
+                if (sortVal === 'tonight_desc') {
+                    return (b.g.tonight_count || 0) - (a.g.tonight_count || 0) || (b.g.order_count || 0) - (a.g.order_count || 0);
+                }
+                // Default: most recent activity first
+                const tsCmp = (b.g.last_order_ts || '').localeCompare(a.g.last_order_ts || '');
+                if (tsCmp !== 0) return tsCmp;
+                return (a.g.name || '').localeCompare(b.g.name || '', undefined, { sensitivity: 'base' });
+            });
+
+            if (list.length === 0) {
+                container.innerHTML = '<p class="text-gray-500 italic text-sm p-3">No guests match your current search/filter.</p>';
+                return;
+            }
+
+            container.innerHTML = list.map(({ g, idx }) => {
+                const isSelected = currentGuestDeviceId === g.device_id;
+                const isDupe = dupeSet.has((g.name || '').trim().toLowerCase());
+                const cutoffBtnClass = g.is_cut_off ? 'bg-orange-800 text-orange-200 hover:bg-orange-700' : 'bg-green-700 text-white hover:bg-green-600';
+                const cutoffText = g.is_cut_off ? 'Cut Off' : 'Active';
+
+                const ipText = g.ip ? g.ip : 'Local';
+                const locText = g.loc && g.loc !== 'Local' ? g.loc : '';
+                const locBadge = locText ? `<span class="bg-gray-700 px-1.5 py-0.5 rounded text-[10px] uppercase tracking-wider text-gray-300 border border-gray-600">${escapeHtml(locText)}</span>` : '';
+                const deviceText = _formatGuestDeviceShort(g.ua);
+                const orderCount = Number(g.order_count || 0);
+                const tonightCount = Number(g.tonight_count || 0);
+                const deviceCount = Number(g.device_count || 1);
+
+                const tonightBadge = tonightCount > 0
+                    ? `<span class="bg-emerald-950/80 text-emerald-300 border border-emerald-700/70 px-1.5 py-0.5 rounded text-[10px] font-bold">🟢 ${tonightCount} tonight</span>`
+                    : '';
+                const linkedBadge = deviceCount > 1
+                    ? `<span class="bg-indigo-900/70 text-indigo-300 border border-indigo-700/70 px-1.5 py-0.5 rounded text-[10px] font-bold">🔗 ${deviceCount} devices</span>`
+                    : '';
+                const dupeBadge = isDupe
+                    ? `<span class="bg-amber-950/90 text-amber-300 border border-amber-600/80 px-1.5 py-0.5 rounded text-[10px] font-black">⚠️ Duplicate Name</span>`
+                    : '';
+                const mergeBtn = guests.length > 1
+                    ? `<button onclick="openMergeGuestModalByIdx(${idx})" class="px-3 py-3 text-sm font-bold ${isDupe ? 'bg-indigo-900/70 hover:bg-indigo-700 text-indigo-200' : 'bg-gray-900 hover:bg-indigo-900/60 text-indigo-400'} border-l border-gray-700 transition" title="Merge duplicate guest into another">🔀</button>`
+                    : '';
+                const cardHighlight = isSelected
+                    ? 'bg-gray-800 border-2 border-blue-500 shadow-lg'
+                    : (isDupe ? 'bg-gray-800/95 hover:bg-gray-700/90 border border-amber-600/50' : 'bg-gray-800/90 hover:bg-gray-700/90 border border-gray-700/70');
+
+                return `
+                    <div class="${cardHighlight} rounded-xl flex justify-between items-stretch shadow-sm transition overflow-hidden">
+                        <button onclick="viewGuestHistoryByIdx(${idx})" class="flex-1 text-left pl-4 pr-3 py-2.5 truncate min-w-0">
+                            <div class="flex items-center gap-2 flex-wrap">
+                                <span class="font-bold text-lg text-gray-100 truncate">${escapeHtml(g.name)}</span>
+                                ${tonightBadge}
+                                <span class="bg-gray-900/80 text-amber-300/90 border border-gray-700 px-1.5 py-0.5 rounded text-[10px] font-bold">${orderCount} ${orderCount === 1 ? 'drink' : 'drinks'}</span>
+                                ${linkedBadge}
+                                ${dupeBadge}
+                            </div>
+                            ${g.aliases ? `<div class="text-[11px] text-amber-400/90 italic truncate mt-0.5">Formerly: ${escapeHtml(g.aliases)}</div>` : ''}
+                            <div class="text-[11px] text-gray-400 flex items-center gap-1.5 flex-wrap mt-1">
+                                <span class="text-blue-400">${escapeHtml(ipText)}</span>
+                                ${locBadge}
+                                <span class="text-gray-500">• ${escapeHtml(deviceText)}</span>
+                                ${g.last_order ? `<span class="text-gray-500">• Last: ${escapeHtml(g.last_order)}</span>` : ''}
+                            </div>
+                        </button>
+                        <div class="flex shrink-0">
+                            <button onclick="editGuestNameByIdx(${idx})" class="px-3 py-3 text-sm font-bold bg-gray-900 hover:bg-gray-700 border-l border-gray-700 transition text-blue-400" title="Edit Name">✏️</button>
+                            ${mergeBtn}
+                            <button onclick="toggleCutoffByIdx(${idx})" class="px-3 py-3 text-[11px] uppercase tracking-wider font-bold border-l border-r border-gray-700 transition ${cutoffBtnClass}" title="Toggle Cutoff">${cutoffText}</button>
+                            <button onclick="deleteGuestByIdx(${idx})" class="text-red-400 hover:text-red-300 px-3 py-3 text-sm font-bold bg-gray-900 hover:bg-gray-700 transition" title="Delete Guest">✕</button>
+                        </div>
+                    </div>
+                `;
+            }).join('');
         }
 
         function toggleCutoff(deviceId) {
@@ -2955,80 +3157,131 @@
 
         function deleteGuest(deviceId, name) {
             if (confirm(`Are you sure you want to permanently delete ${name} and all their history?`)) {
-                fetch(`/api/guest/${encodeURIComponent(deviceId)}`, { method: 'DELETE' }).then(() => loadDashboardData(true));
+                fetch(`/api/guest/${encodeURIComponent(deviceId)}`, { method: 'DELETE' }).then(() => {
+                    if (currentGuestDeviceId === deviceId) clearGuestSelection();
+                    loadDashboardData(true);
+                });
             }
+        }
+
+        function clearGuestSelection() {
+            currentGuestDeviceId = null;
+            currentGuestName = '';
+            const panel = document.getElementById('guest-detail-panel');
+            if (panel) {
+                panel.innerHTML = `
+                    <div class="flex-1 flex flex-col items-center justify-center text-center text-gray-500 px-6">
+                        <div class="text-4xl mb-2 opacity-60">👤</div>
+                        <div class="text-base font-bold text-gray-300">Select a guest</div>
+                        <p class="text-xs text-gray-500 mt-1 max-w-xs">Click any guest on the left to view their drink history, device details, or clean up individual orders.</p>
+                    </div>
+                `;
+            }
+            renderGuestList();
         }
 
         function viewGuestHistory(name, deviceId, dateFilter = '') {
             currentGuestName = name;
             currentGuestDeviceId = deviceId;
+            renderGuestList();
 
-            document.getElementById('guest-box-title').innerHTML = `
-                <div class="flex items-center justify-between w-full">
-                    <div>
-                        <button onclick="showGuestList()" class="text-sm font-bold text-blue-400 hover:text-blue-300 mr-3">⬅ Back</button>
-                        <span class="text-xl font-bold text-gray-200">${escapeHtml(name)}'s Log</span>
-                    </div>
-                    <input type="date" id="guest-history-date" value="${escapeHtml(dateFilter)}" onchange="viewGuestHistory(currentGuestName, currentGuestDeviceId, this.value)" class="bg-gray-800 text-white rounded-md px-2 py-1 text-xs border border-gray-600 focus:outline-none cursor-pointer">
-                </div>
-            `;
+            const panel = document.getElementById('guest-detail-panel');
+            if (!panel) return;
+
+            const cacheIdx = guestsCache.findIndex(g => g.device_id === deviceId);
+            const gObj = cacheIdx >= 0 ? guestsCache[cacheIdx] : null;
+            const totalDrinks = gObj ? Number(gObj.order_count || 0) : 0;
+            const tonightDrinks = gObj ? Number(gObj.tonight_count || 0) : 0;
+            const deviceCount = gObj ? Number(gObj.device_count || 1) : 1;
+            const aliasesLine = (gObj && gObj.aliases) ? `<div class="text-[11px] text-amber-400/90 italic truncate">Formerly: ${escapeHtml(gObj.aliases)}</div>` : '';
 
             let url = `/api/guest/${encodeURIComponent(deviceId)}/history`;
             if (dateFilter) url += `?date=${encodeURIComponent(dateFilter)}`;
 
             fetch(url).then(res => res.json()).then(data => {
-                const container = document.getElementById('guest-list-container');
-                let html = '';
+                if (currentGuestDeviceId !== deviceId) return;
+
+                const headerBtns = cacheIdx >= 0 ? `
+                    <button onclick="editGuestNameByIdx(${cacheIdx})" class="bg-gray-800 hover:bg-gray-700 text-blue-400 border border-gray-700 px-2.5 py-1 rounded-lg text-xs font-bold transition" title="Edit Name">✏️ Rename</button>
+                    ${guestsCache.length > 1 ? `<button onclick="openMergeGuestModalByIdx(${cacheIdx})" class="bg-indigo-900/70 hover:bg-indigo-700 text-indigo-200 border border-indigo-600/70 px-2.5 py-1 rounded-lg text-xs font-bold transition" title="Merge into another guest">🔀 Merge</button>` : ''}
+                ` : '';
+
+                let html = `
+                    <div class="flex items-start justify-between gap-2 pb-3 mb-3 border-b border-gray-800 shrink-0">
+                        <div class="min-w-0">
+                            <h3 class="text-xl font-black text-white truncate">${escapeHtml(data.guest_name || name)}</h3>
+                            ${aliasesLine}
+                        </div>
+                        <div class="flex items-center gap-1.5 shrink-0">
+                            ${headerBtns}
+                            <button onclick="clearGuestSelection()" class="text-gray-400 hover:text-white px-2 py-1 rounded-lg text-sm font-bold" title="Close">✕</button>
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-3 gap-2 mb-3 shrink-0 text-center">
+                        <div class="bg-gray-800/90 border border-gray-700/80 rounded-xl p-2">
+                            <div class="text-lg font-black text-emerald-400">${data.today_count ?? tonightDrinks}</div>
+                            <div class="text-[10px] uppercase tracking-wider text-gray-400 font-bold">Tonight</div>
+                        </div>
+                        <div class="bg-gray-800/90 border border-gray-700/80 rounded-xl p-2">
+                            <div class="text-lg font-black text-amber-300">${totalDrinks}</div>
+                            <div class="text-[10px] uppercase tracking-wider text-gray-400 font-bold">All-Time</div>
+                        </div>
+                        <div class="bg-gray-800/90 border border-gray-700/80 rounded-xl p-2">
+                            <div class="text-lg font-black text-indigo-300">${deviceCount}</div>
+                            <div class="text-[10px] uppercase tracking-wider text-gray-400 font-bold">${deviceCount === 1 ? 'Device' : 'Devices'}</div>
+                        </div>
+                    </div>
+                `;
 
                 if (data.status === "active") {
                     html += `
-                        <div class="bg-gray-900 border border-gray-700 p-3 rounded-lg mb-3 text-xs font-mono text-gray-400 space-y-1.5">
-                            <p><span class="text-gray-500 font-bold uppercase tracking-widest text-[10px]">IP Address:</span><br> <span class="select-all cursor-text text-gray-200 hover:text-white bg-gray-800 rounded px-1">${escapeHtml(data.ip || 'Local')}</span></p>
-                            <p><span class="text-gray-500 font-bold uppercase tracking-widest text-[10px]">Location:</span><br> <span class="select-all cursor-text text-gray-200 hover:text-white bg-gray-800 rounded px-1">${escapeHtml(data.location || 'Local')}</span></p>
-                            <p><span class="text-gray-500 font-bold uppercase tracking-widest text-[10px]">Browser/Device:</span><br> <span class="select-all cursor-text text-gray-200 hover:text-white bg-gray-800 rounded px-1 break-all">${escapeHtml(data.user_agent || 'Unknown')}</span></p>
+                        <div class="bg-gray-950/80 border border-gray-800 p-2.5 rounded-xl mb-3 text-[11px] font-mono text-gray-400 space-y-1 shrink-0">
+                            <div><span class="text-gray-500 font-bold uppercase tracking-wider">IP:</span> <span class="select-all cursor-text text-gray-200 bg-gray-800 rounded px-1">${escapeHtml(data.ip || 'Local')}</span> <span class="text-gray-500 font-bold uppercase tracking-wider ml-2">Loc:</span> <span class="select-all cursor-text text-gray-200 bg-gray-800 rounded px-1">${escapeHtml(data.location || 'Local')}</span></div>
+                            <div class="truncate" title="${escapeHtml(data.user_agent || 'Unknown')}"><span class="text-gray-500 font-bold uppercase tracking-wider">Browser:</span> <span class="select-all cursor-text text-gray-200 bg-gray-800 rounded px-1">${escapeHtml(data.user_agent || 'Unknown')}</span></div>
                         </div>
                     `;
                 }
+
+                html += `
+                    <div class="flex items-center justify-between gap-2 mb-2 shrink-0">
+                        <span class="text-xs font-bold uppercase tracking-wider text-gray-400">Drink Log</span>
+                        <div class="flex items-center gap-1.5">
+                            <input type="date" id="guest-history-date" value="${escapeHtml(dateFilter)}" onchange="viewGuestHistory(currentGuestName, currentGuestDeviceId, this.value)" class="bg-gray-800 text-white rounded-lg px-2 py-1 text-xs border border-gray-600 focus:outline-none cursor-pointer">
+                            ${dateFilter ? `<button onclick="viewGuestHistory(currentGuestName, currentGuestDeviceId, '')" class="text-xs text-gray-400 hover:text-white bg-gray-800 border border-gray-700 px-2 py-1 rounded-lg">Clear</button>` : ''}
+                        </div>
+                    </div>
+                    <div class="flex-1 overflow-y-auto space-y-2 pr-1">
+                `;
 
                 const history = data.history || [];
                 if (history.length === 0) {
-                    html += '<p class="text-gray-500 italic text-sm mt-4">No orders found.</p>';
-                    container.innerHTML = html;
-                    return;
+                    html += '<p class="text-gray-500 italic text-sm mt-3">No orders found.</p>';
+                } else {
+                    html += history.map(order => {
+                        const textStyle = order.status === 'rejected' ? 'text-gray-500 line-through' : 'text-blue-300';
+                        const reasonText = order.reject_reason ? ` <span class="text-xs text-red-400 ml-1">(${escapeHtml(order.reject_reason)})</span>` : '';
+                        return `
+                            <div class="bg-gray-800 p-2.5 rounded-lg flex justify-between items-center text-sm shadow-sm border border-gray-700/60">
+                                <div class="flex-1 min-w-0 pr-2">
+                                    <span class="${textStyle} font-semibold break-words">${escapeHtml(order.item_name)}${reasonText}</span>
+                                </div>
+                                <div class="flex items-center gap-2.5 shrink-0">
+                                    <span class="text-gray-400 text-xs">${escapeHtml(order.time)}</span>
+                                    <button onclick="deleteOrder(${order.id})" class="text-gray-500 hover:text-red-400 transition-colors" title="Permanently delete order">🗑️</button>
+                                </div>
+                            </div>
+                        `;
+                    }).join('');
                 }
 
-                html += history.map(order => {
-                    let textStyle = order.status === 'rejected' ? 'text-gray-500 line-through' : 'text-blue-300';
-                    let reasonText = order.reject_reason ? ` <span class="text-xs text-red-400 ml-1">(${escapeHtml(order.reject_reason)})</span>` : '';
-
-                    return `
-                        <div class="bg-gray-800 p-3 rounded-lg flex justify-between items-center text-sm shadow-sm mb-2 group">
-                            <div class="flex-1">
-                                <span class="${textStyle} font-semibold">${escapeHtml(order.item_name)}${reasonText}</span>
-                            </div>
-                            <div class="flex items-center gap-3 shrink-0">
-                                <span class="text-gray-400 text-xs">${escapeHtml(order.time)}</span>
-                                <button onclick="deleteOrder(${order.id})" class="text-gray-500 hover:text-red-400 transition-colors" title="Permanently delete order">🗑️</button>
-                            </div>
-                        </div>
-                    `;
-                }).join('');
-                container.innerHTML = html;
+                html += '</div>';
+                panel.innerHTML = html;
             }).catch(() => {});
         }
 
         function showGuestList() {
-            currentGuestDeviceId = null;
-            currentGuestName = '';
-            document.getElementById('guest-box-title').innerHTML = `
-                <h2 class="text-2xl font-bold themed-title-4 drop-shadow-md">Guest Directory</h2>
-                <div class="flex items-center gap-2">
-                    <span class="text-xs text-gray-400 font-bold">Passcode:</span>
-                    <input type="text" id="daily-code-input" placeholder="Blank=Open" class="bg-gray-900 text-white border border-gray-600 rounded px-2 py-1 w-20 text-xs text-center focus:outline-none focus:border-blue-500 uppercase">
-                    <button onclick="updateDailyCode()" class="bg-purple-600 hover:bg-purple-500 px-3 py-1 rounded text-xs font-bold shadow transition">Save</button>
-                </div>
-            `;
-            loadDailyCode();
+            clearGuestSelection();
             loadGuests(true);
         }
 
