@@ -131,6 +131,7 @@
                 <option value="12">🕛 Reset: 12 PM ET</option>
             </select>
             <button id="new-session-btn" onclick="resetTonightSession()" class="bg-amber-700 hover:bg-amber-600 text-white px-3 py-2 rounded-lg font-bold transition shadow-sm border border-amber-500 text-sm" title="Start a fresh Tonight session on the TV without deleting any order history">🔄 New Session</button>
+            <button onclick="openNightRecapModal()" class="bg-indigo-700 hover:bg-indigo-600 text-white px-3 py-2 rounded-lg font-bold transition shadow-sm border border-indigo-400/80 text-sm" title="End-of-Night Recap, Shareable Image Card & Current Restock List">🌙 Night Recap</button>
 
             <div class="hidden xl:block h-6 w-px bg-gray-600 mx-0.5"></div>
 
@@ -781,6 +782,80 @@
                     <button id="edit-guest-submit-btn" type="submit" class="flex-1 bg-blue-600 hover:bg-blue-500 text-white px-5 py-2.5 rounded-xl text-sm font-black transition shadow-lg">Save Profile</button>
                 </div>
             </form>
+        </div>
+    </div>
+
+    <!-- END-OF-NIGHT RECAP & RESTOCK MODAL -->
+    <div id="night-recap-modal" class="fixed inset-0 bg-black/85 backdrop-blur-sm z-50 hidden flex items-center justify-center p-3 sm:p-5" onclick="if(event.target === this) closeNightRecapModal()">
+        <div class="bg-gray-900 border-2 border-indigo-500/70 rounded-2xl w-full max-w-5xl max-h-[93vh] shadow-2xl overflow-hidden flex flex-col">
+            <!-- Header & Date Controls -->
+            <div class="px-5 py-4 border-b border-gray-800 bg-gradient-to-r from-indigo-950/90 via-slate-900 to-gray-900 flex flex-wrap items-center justify-between gap-3 shrink-0">
+                <div>
+                    <h3 class="text-xl font-black text-indigo-300 flex items-center gap-2">🌙 End-of-Night Recap</h3>
+                    <p id="recap-date-label" class="text-xs text-gray-400 mt-0.5">Loading...</p>
+                </div>
+
+                <div class="flex flex-wrap items-center gap-2">
+                    <select id="recap-recent-select" onchange="if(this.value) loadNightRecap(this.value)" class="bg-gray-800 text-gray-200 text-xs font-bold rounded-xl px-3 py-2 border border-gray-600 focus:outline-none focus:border-indigo-400 cursor-pointer max-w-[210px]">
+                        <option value="">Recent Party Nights...</option>
+                    </select>
+                    <input type="date" id="recap-date-input" onchange="if(this.value) loadNightRecap(this.value)" class="bg-gray-800 text-white text-xs font-bold rounded-xl px-3 py-2 border border-gray-600 focus:outline-none focus:border-indigo-400 cursor-pointer">
+                    <button type="button" onclick="loadNightRecap('')" class="bg-gray-800 hover:bg-gray-700 text-indigo-300 border border-indigo-600/60 px-3 py-2 rounded-xl text-xs font-bold transition">Today</button>
+                    <button type="button" onclick="closeNightRecapModal()" class="text-gray-400 hover:text-white text-xl font-bold px-2">✕</button>
+                </div>
+            </div>
+
+            <!-- Body -->
+            <div class="p-5 overflow-y-auto flex-1 grid grid-cols-1 lg:grid-cols-12 gap-5">
+                <!-- Left Pane: Shareable PNG Card Preview & Export -->
+                <div class="lg:col-span-6 flex flex-col items-center">
+                    <div class="w-full flex items-center justify-between mb-2">
+                        <span class="text-xs font-black uppercase tracking-wider text-indigo-300">Shareable Recap Card (Group Chat &amp; Discord)</span>
+                        <span class="text-[10px] text-gray-400">1080×1350 PNG • Secret Menu excluded</span>
+                    </div>
+
+                    <div id="recap-canvas-wrap" class="w-full flex flex-col items-center">
+                        <canvas id="recap-canvas" width="1080" height="1350" class="w-full max-w-[400px] h-auto rounded-2xl shadow-2xl border border-indigo-500/40 bg-slate-950"></canvas>
+                        <div class="w-full max-w-[400px] grid grid-cols-3 gap-2 mt-3">
+                            <button type="button" onclick="downloadRecapImage()" class="bg-indigo-600 hover:bg-indigo-500 text-white px-3 py-2.5 rounded-xl text-xs font-black transition shadow-lg">📸 Save PNG</button>
+                            <button id="recap-copy-img-btn" type="button" onclick="copyRecapImage()" class="bg-blue-600 hover:bg-blue-500 text-white px-3 py-2.5 rounded-xl text-xs font-black transition shadow-lg">📋 Copy Image</button>
+                            <button id="recap-copy-txt-btn" type="button" onclick="copyRecapText()" class="bg-gray-800 hover:bg-gray-700 text-gray-100 border border-gray-600 px-3 py-2.5 rounded-xl text-xs font-bold transition">💬 Copy Text</button>
+                        </div>
+                    </div>
+
+                    <div id="recap-empty-state" class="hidden w-full bg-gray-800/70 border border-dashed border-gray-600 rounded-2xl p-8 text-center">
+                        <div class="text-4xl mb-2 opacity-70">🍻</div>
+                        <div class="text-base font-bold text-gray-200">No pours logged on this day</div>
+                        <p class="text-xs text-gray-400 mt-1">Pick a past party night from the dropdown above to generate a recap card, or check your current restock list on the right.</p>
+                    </div>
+                </div>
+
+                <!-- Right Pane: Bartender Breakdown, Active Kegs & Current Restock Checklist -->
+                <div class="lg:col-span-6 flex flex-col gap-4">
+                    <div id="recap-private-note" class="hidden bg-emerald-950/60 border border-emerald-700/70 rounded-xl px-3.5 py-2 text-xs text-emerald-200 font-semibold"></div>
+
+                    <!-- Active Kegs Status -->
+                    <div class="bg-gray-800/80 border border-gray-700 rounded-2xl p-4">
+                        <div class="flex items-center justify-between mb-2.5">
+                            <h4 class="text-sm font-black uppercase tracking-wider text-amber-300">🍺 Active Kegs</h4>
+                            <span class="text-[11px] text-gray-400">Live levels + pours on selected day</span>
+                        </div>
+                        <div id="recap-kegs-list" class="space-y-2.5"></div>
+                    </div>
+
+                    <!-- Current Restock Checklist -->
+                    <div class="bg-gray-800/80 border border-gray-700 rounded-2xl p-4 flex-1 flex flex-col">
+                        <div class="flex items-center justify-between gap-2 mb-3">
+                            <div>
+                                <h4 class="text-sm font-black uppercase tracking-wider text-rose-300">🛒 Current Restock List</h4>
+                                <p class="text-[11px] text-gray-400">Live stock ≤ 5 cans/units or ≤ 25% bottle/keg</p>
+                            </div>
+                            <button id="recap-copy-restock-btn" type="button" onclick="copyRestockList()" class="bg-gray-900 hover:bg-gray-700 text-gray-200 border border-gray-600 px-2.5 py-1.5 rounded-lg text-xs font-bold transition shrink-0">📋 Copy List</button>
+                        </div>
+                        <div id="recap-restock-list" class="space-y-3 overflow-y-auto max-h-[340px] pr-1"></div>
+                    </div>
+                </div>
+            </div>
         </div>
     </div>
 
@@ -3751,6 +3826,562 @@
             });
         }
 
+        // --- End-of-Night Recap & Shareable PNG Card ---
+        let nightRecapModalOpen = false;
+        let currentRecapData = null;
+
+        function openNightRecapModal() {
+            nightRecapModalOpen = true;
+            document.getElementById('night-recap-modal').classList.remove('hidden');
+            loadNightRecap('');
+        }
+
+        function closeNightRecapModal() {
+            nightRecapModalOpen = false;
+            document.getElementById('night-recap-modal').classList.add('hidden');
+        }
+
+        function loadNightRecap(dateStr = '') {
+            let url = '/api/recap';
+            if (dateStr) url += `?date=${encodeURIComponent(dateStr)}`;
+            document.getElementById('recap-date-label').textContent = 'Loading recap...';
+
+            fetch(url).then(r => r.json()).then(data => {
+                currentRecapData = data;
+                document.getElementById('recap-date-label').textContent = data.date_label || data.date || '';
+
+                const dateInp = document.getElementById('recap-date-input');
+                if (dateInp && data.date) dateInp.value = data.date;
+
+                const recSel = document.getElementById('recap-recent-select');
+                if (recSel) {
+                    const nights = data.recent_nights || [];
+                    recSel.innerHTML = '<option value="">Jump to past night...</option>' + nights.map(n =>
+                        `<option value="${escapeHtml(n.date)}" ${n.date === data.date ? 'selected' : ''}>${escapeHtml(n.label)}</option>`
+                    ).join('');
+                }
+
+                const s = data.summary || {};
+                const hasPours = (s.total_drinks || 0) > 0;
+                document.getElementById('recap-canvas-wrap').classList.toggle('hidden', !hasPours);
+                document.getElementById('recap-empty-state').classList.toggle('hidden', hasPours);
+
+                if (hasPours) {
+                    renderRecapCanvas(data);
+                }
+
+                renderRecapRestockPanel(data);
+            }).catch(() => {
+                document.getElementById('recap-date-label').textContent = 'Error loading recap';
+            });
+        }
+
+        function renderRecapRestockPanel(data) {
+            const restock = data.restock || {};
+            const privEl = document.getElementById('recap-private-note');
+            if (privEl) {
+                const secCnt = Number(restock.secret_pours_count || 0);
+                if (secCnt > 0) {
+                    privEl.textContent = `🌿 Private bartender note: ${secCnt} Secret Menu ${secCnt === 1 ? 'order' : 'orders'} on this day (automatically excluded from the shareable card & text).`;
+                    privEl.classList.remove('hidden');
+                } else {
+                    privEl.classList.add('hidden');
+                }
+            }
+
+            const kegsEl = document.getElementById('recap-kegs-list');
+            const kegs = restock.kegs_status || [];
+            if (kegsEl) {
+                if (kegs.length === 0) {
+                    kegsEl.innerHTML = '<p class="text-xs text-gray-500 italic">No active draft kegs tracked.</p>';
+                } else {
+                    kegsEl.innerHTML = kegs.map(k => {
+                        const pct = k.pct !== null && k.pct !== undefined ? k.pct : 0;
+                        const barColor = pct <= 20 ? 'bg-red-500' : pct <= 45 ? 'bg-amber-400' : 'bg-emerald-500';
+                        const pouredText = k.poured_on_date > 0
+                            ? `<span class="text-amber-300 font-bold">${k.poured_on_date} poured</span>`
+                            : `<span class="text-gray-500">0 poured</span>`;
+                        return `
+                            <div class="bg-gray-900/80 border border-gray-700/80 rounded-xl p-2.5">
+                                <div class="flex items-center justify-between text-xs gap-2 mb-1.5">
+                                    <span class="font-bold text-gray-100 truncate">${escapeHtml(k.name)}</span>
+                                    <span class="shrink-0 text-[11px] text-gray-300">${pouredText} • <strong class="${pct <= 20 ? 'text-red-400' : 'text-emerald-300'}">${k.current}/${k.max} (${pct}%)</strong></span>
+                                </div>
+                                <div class="w-full h-2 bg-gray-800 rounded-full overflow-hidden">
+                                    <div class="h-full ${barColor} rounded-full" style="width: ${Math.max(0, Math.min(100, pct))}%"></div>
+                                </div>
+                            </div>
+                        `;
+                    }).join('');
+                }
+            }
+
+            const restockEl = document.getElementById('recap-restock-list');
+            if (!restockEl) return;
+            const outList = restock.out_of_stock || [];
+            const lowList = restock.running_low || [];
+
+            if (outList.length === 0 && lowList.length === 0) {
+                restockEl.innerHTML = `
+                    <div class="bg-emerald-950/50 border border-emerald-700/60 rounded-xl p-4 text-center">
+                        <div class="text-2xl mb-1">✅</div>
+                        <div class="text-sm font-bold text-emerald-300">Fully stocked!</div>
+                        <p class="text-xs text-emerald-200/70 mt-0.5">Nothing is sold out or running low right now.</p>
+                    </div>
+                `;
+                return;
+            }
+
+            let html = '';
+            if (outList.length > 0) {
+                html += `
+                    <div>
+                        <div class="text-[11px] font-black uppercase tracking-wider text-red-400 mb-1.5">🔴 Out of Stock (${outList.length})</div>
+                        <div class="space-y-1.5">
+                            ${outList.map(i => `
+                                <div class="bg-red-950/40 border border-red-800/70 rounded-lg px-3 py-2 flex items-center justify-between gap-2 text-xs">
+                                    <span class="font-bold text-red-200 truncate">${i.is_secret ? '🌿 ' : ''}${escapeHtml(i.name)}</span>
+                                    <span class="text-[10px] font-black uppercase tracking-wider text-red-300 bg-red-900/60 px-2 py-0.5 rounded shrink-0">${escapeHtml(i.container || i.category)} • 0 Left</span>
+                                </div>
+                            `).join('')}
+                        </div>
+                    </div>
+                `;
+            }
+
+            if (lowList.length > 0) {
+                html += `
+                    <div>
+                        <div class="text-[11px] font-black uppercase tracking-wider text-amber-300 mb-1.5">🟡 Running Low (${lowList.length})</div>
+                        <div class="space-y-1.5">
+                            ${lowList.map(i => {
+                                const isPct = i.container === 'Draft' || i.container === 'Liquor' || i.category === 'Wine' || i.category === 'Liquor' || i.category === 'Shot';
+                                const qtyLabel = (isPct && i.pct !== null) ? `${i.pct}% (${i.current}/${i.max})` : `${i.current} left`;
+                                return `
+                                    <div class="bg-amber-950/35 border border-amber-700/60 rounded-lg px-3 py-2 flex items-center justify-between gap-2 text-xs">
+                                        <span class="font-bold text-amber-100 truncate">${i.is_secret ? '🌿 ' : ''}${escapeHtml(i.name)}</span>
+                                        <span class="text-[10px] font-bold text-amber-300 bg-amber-900/50 px-2 py-0.5 rounded shrink-0">${escapeHtml(i.container || i.category)} • ${escapeHtml(qtyLabel)}</span>
+                                    </div>
+                                `;
+                            }).join('')}
+                        </div>
+                    </div>
+                `;
+            }
+            restockEl.innerHTML = html;
+        }
+
+        function _roundRect(ctx, x, y, w, h, r) {
+            ctx.beginPath();
+            ctx.moveTo(x + r, y);
+            ctx.lineTo(x + w - r, y);
+            ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+            ctx.lineTo(x + w, y + h - r);
+            ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+            ctx.lineTo(x + r, y + h);
+            ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+            ctx.lineTo(x, y + r);
+            ctx.quadraticCurveTo(x, y, x + r, y);
+            ctx.closePath();
+        }
+
+        function _fitCanvasText(ctx, text, maxWidth) {
+            const str = String(text || '');
+            if (ctx.measureText(str).width <= maxWidth) return str;
+            let trimmed = str;
+            while (trimmed.length > 1 && ctx.measureText(trimmed + '…').width > maxWidth) {
+                trimmed = trimmed.slice(0, -1);
+            }
+            return trimmed + '…';
+        }
+
+        function renderRecapCanvas(data) {
+            const canvas = document.getElementById('recap-canvas');
+            if (!canvas) return;
+            const ctx = canvas.getContext('2d');
+            const W = 1080;
+            const H = 1350;
+            canvas.width = W;
+            canvas.height = H;
+
+            const s = data.summary || {};
+            const fontStack = 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+
+            // 1. Rich Midnight Gradient Background
+            const bgGrad = ctx.createLinearGradient(0, 0, W, H);
+            bgGrad.addColorStop(0, '#090f20');
+            bgGrad.addColorStop(0.5, '#111827');
+            bgGrad.addColorStop(1, '#181336');
+            ctx.fillStyle = bgGrad;
+            ctx.fillRect(0, 0, W, H);
+
+            // Ambient radial glow accents
+            const glow1 = ctx.createRadialGradient(180, 140, 20, 180, 140, 420);
+            glow1.addColorStop(0, 'rgba(59, 130, 246, 0.24)');
+            glow1.addColorStop(1, 'rgba(59, 130, 246, 0)');
+            ctx.fillStyle = glow1;
+            ctx.fillRect(0, 0, W, H);
+
+            const glow2 = ctx.createRadialGradient(920, 460, 20, 920, 460, 400);
+            glow2.addColorStop(0, 'rgba(245, 158, 11, 0.20)');
+            glow2.addColorStop(1, 'rgba(245, 158, 11, 0)');
+            ctx.fillStyle = glow2;
+            ctx.fillRect(0, 0, W, H);
+
+            const glow3 = ctx.createRadialGradient(220, 1160, 20, 220, 1160, 420);
+            glow3.addColorStop(0, 'rgba(139, 92, 246, 0.20)');
+            glow3.addColorStop(1, 'rgba(139, 92, 246, 0)');
+            ctx.fillStyle = glow3;
+            ctx.fillRect(0, 0, W, H);
+
+            // Outer frame border
+            _roundRect(ctx, 28, 28, W - 56, H - 56, 36);
+            ctx.strokeStyle = 'rgba(99, 102, 241, 0.35)';
+            ctx.lineWidth = 3;
+            ctx.stroke();
+
+            // 2. Header
+            const pad = 64;
+            let y = 84;
+
+            // Top pill badge
+            _roundRect(ctx, pad, y, 280, 42, 21);
+            ctx.fillStyle = 'rgba(59, 130, 246, 0.18)';
+            ctx.fill();
+            ctx.strokeStyle = 'rgba(96, 165, 250, 0.55)';
+            ctx.lineWidth = 2;
+            ctx.stroke();
+
+            ctx.font = `800 20px ${fontStack}`;
+            ctx.fillStyle = '#93c5fd';
+            ctx.textAlign = 'left';
+            ctx.fillText('🍺  BASEMENT BAR POS', pad + 22, y + 28);
+
+            // Right date pill
+            ctx.font = `700 22px ${fontStack}`;
+            ctx.fillStyle = '#94a3b8';
+            ctx.textAlign = 'right';
+            ctx.fillText((data.date_label || data.date || '').toUpperCase(), W - pad, y + 29);
+
+            y += 96;
+            ctx.textAlign = 'left';
+            ctx.font = `900 62px ${fontStack}`;
+            ctx.fillStyle = '#ffffff';
+            ctx.fillText('LAST CALL RECAP', pad, y);
+
+            // Time span subtitle
+            y += 38;
+            ctx.font = `600 24px ${fontStack}`;
+            ctx.fillStyle = '#94a3b8';
+            let spanParts = [];
+            if (s.first_pour && s.last_pour && s.first_pour !== s.last_pour) {
+                spanParts.push(`${s.first_pour} – ${s.last_pour}`);
+            } else if (s.first_pour) {
+                spanParts.push(`First pour ${s.first_pour}`);
+            }
+            if (s.duration) spanParts.push(s.duration);
+            if (s.total_std_drinks > 0) spanParts.push(`~${s.total_std_drinks} std drinks`);
+            ctx.fillText(spanParts.join('  •  ') || 'Official Box Score', pad, y);
+
+            // 3. 4-Tile Stat Strip
+            y += 34;
+            const tileGap = 18;
+            const tileW = (W - pad * 2 - tileGap * 3) / 4;
+            const tileH = 128;
+            const tiles = [
+                { label: 'TOTAL POURS', val: String(s.total_drinks || 0), sub: s.draft_pours ? `${s.draft_pours} draft` : 'served', accent: '#60a5fa' },
+                { label: 'GUESTS', val: String(s.unique_guests || 0), sub: s.round_count ? `${s.round_count} ${s.round_count === 1 ? 'round' : 'rounds'}` : 'on the tab', accent: '#34d399' },
+                { label: 'LIQUID CALS', val: (s.total_cals || 0).toLocaleString(), sub: 'calories', accent: '#fb923c' },
+                { label: 'PEAK HOUR', val: s.peak_hour ? s.peak_hour.label : '—', sub: s.peak_hour ? `${s.peak_hour.count} pours` : 'quiet', accent: '#c084fc' },
+            ];
+
+            tiles.forEach((t, i) => {
+                const tx = pad + i * (tileW + tileGap);
+                _roundRect(ctx, tx, y, tileW, tileH, 22);
+                ctx.fillStyle = 'rgba(30, 41, 59, 0.78)';
+                ctx.fill();
+                ctx.strokeStyle = 'rgba(148, 163, 184, 0.22)';
+                ctx.lineWidth = 2;
+                ctx.stroke();
+
+                ctx.textAlign = 'center';
+                ctx.font = `800 17px ${fontStack}`;
+                ctx.fillStyle = '#94a3b8';
+                ctx.fillText(t.label, tx + tileW / 2, y + 32);
+
+                ctx.font = `900 42px ${fontStack}`;
+                ctx.fillStyle = t.accent;
+                ctx.fillText(_fitCanvasText(ctx, t.val, tileW - 20), tx + tileW / 2, y + 82);
+
+                ctx.font = `600 17px ${fontStack}`;
+                ctx.fillStyle = '#cbd5e1';
+                ctx.fillText(_fitCanvasText(ctx, t.sub, tileW - 20), tx + tileW / 2, y + 110);
+            });
+
+            // 4. MVP Hero Banner
+            y += tileH + 26;
+            const mvpH = 148;
+            const mvpGrad = ctx.createLinearGradient(pad, y, W - pad, y + mvpH);
+            mvpGrad.addColorStop(0, 'rgba(120, 53, 15, 0.65)');
+            mvpGrad.addColorStop(0.5, 'rgba(180, 83, 9, 0.35)');
+            mvpGrad.addColorStop(1, 'rgba(30, 41, 59, 0.85)');
+            _roundRect(ctx, pad, y, W - pad * 2, mvpH, 26);
+            ctx.fillStyle = mvpGrad;
+            ctx.fill();
+            ctx.strokeStyle = 'rgba(251, 191, 36, 0.7)';
+            ctx.lineWidth = 2.5;
+            ctx.stroke();
+
+            ctx.textAlign = 'left';
+            ctx.font = `900 20px ${fontStack}`;
+            ctx.fillStyle = '#fcd34d';
+            ctx.fillText("🏆  TONIGHT'S MVP", pad + 32, y + 40);
+
+            if (s.mvp) {
+                ctx.font = `900 50px ${fontStack}`;
+                ctx.fillStyle = '#ffffff';
+                ctx.fillText(_fitCanvasText(ctx, s.mvp.name, W - pad * 2 - 64), pad + 32, y + 96);
+
+                ctx.font = `700 22px ${fontStack}`;
+                ctx.fillStyle = '#fde68a';
+                ctx.fillText(_fitCanvasText(ctx, s.mvp.desc, W - pad * 2 - 64), pad + 32, y + 130);
+            } else {
+                ctx.font = `800 36px ${fontStack}`;
+                ctx.fillStyle = '#e2e8f0';
+                ctx.fillText('Bar Crew', pad + 32, y + 98);
+            }
+
+            // 5. Two-Column Box Score (Top Drinkers + Most Poured)
+            y += mvpH + 26;
+            const colGap = 24;
+            const colW = (W - pad * 2 - colGap) / 2;
+            const boxH = 344;
+
+            // Left box: Top Drinkers
+            _roundRect(ctx, pad, y, colW, boxH, 24);
+            ctx.fillStyle = 'rgba(15, 23, 42, 0.80)';
+            ctx.fill();
+            ctx.strokeStyle = 'rgba(96, 165, 250, 0.32)';
+            ctx.lineWidth = 2;
+            ctx.stroke();
+
+            ctx.textAlign = 'left';
+            ctx.font = `900 22px ${fontStack}`;
+            ctx.fillStyle = '#60a5fa';
+            ctx.fillText('📊  TOP DRINKERS', pad + 26, y + 42);
+
+            const lb = (s.leaderboard || []).slice(0, 5);
+            const medals = ['🥇', '🥈', '🥉', '4.', '5.'];
+            lb.forEach((row, i) => {
+                const ry = y + 88 + i * 54;
+                if (i > 0) {
+                    ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
+                    ctx.lineWidth = 1;
+                    ctx.beginPath();
+                    ctx.moveTo(pad + 24, ry - 32);
+                    ctx.lineTo(pad + colW - 24, ry - 32);
+                    ctx.stroke();
+                }
+                ctx.textAlign = 'left';
+                ctx.font = `800 24px ${fontStack}`;
+                ctx.fillStyle = i === 0 ? '#fde047' : '#e2e8f0';
+                ctx.fillText(medals[i], pad + 24, ry);
+                ctx.fillText(_fitCanvasText(ctx, row.name, colW - 150), pad + 66, ry);
+
+                ctx.textAlign = 'right';
+                ctx.font = `900 25px ${fontStack}`;
+                ctx.fillStyle = '#93c5fd';
+                ctx.fillText(`${row.drinks}`, pad + colW - 26, ry);
+            });
+
+            // Right box: Most Poured Drinks
+            const rx = pad + colW + colGap;
+            _roundRect(ctx, rx, y, colW, boxH, 24);
+            ctx.fillStyle = 'rgba(15, 23, 42, 0.80)';
+            ctx.fill();
+            ctx.strokeStyle = 'rgba(52, 211, 153, 0.32)';
+            ctx.lineWidth = 2;
+            ctx.stroke();
+
+            ctx.textAlign = 'left';
+            ctx.font = `900 22px ${fontStack}`;
+            ctx.fillStyle = '#34d399';
+            ctx.fillText('⭐  MOST POURED', rx + 26, y + 42);
+
+            const td = (s.top_drinks || []).slice(0, 5);
+            td.forEach((row, i) => {
+                const ry = y + 88 + i * 54;
+                if (i > 0) {
+                    ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
+                    ctx.lineWidth = 1;
+                    ctx.beginPath();
+                    ctx.moveTo(rx + 24, ry - 32);
+                    ctx.lineTo(rx + colW - 24, ry - 32);
+                    ctx.stroke();
+                }
+                ctx.textAlign = 'left';
+                ctx.font = `700 23px ${fontStack}`;
+                ctx.fillStyle = i === 0 ? '#6ee7b7' : '#e2e8f0';
+                ctx.fillText(_fitCanvasText(ctx, row.name, colW - 110), rx + 26, ry);
+
+                ctx.textAlign = 'right';
+                ctx.font = `900 24px ${fontStack}`;
+                ctx.fillStyle = '#6ee7b7';
+                ctx.fillText(`${row.count}×`, rx + colW - 26, ry);
+            });
+
+            // 6. Night's Awards Grid (up to 4 cards, 2×2)
+            y += boxH + 26;
+            const awards = (s.awards || []).slice(0, 4);
+            if (awards.length > 0) {
+                ctx.textAlign = 'left';
+                ctx.font = `900 22px ${fontStack}`;
+                ctx.fillStyle = '#c4b5fd';
+                ctx.fillText("🏅  NIGHT'S AWARDS", pad + 4, y + 22);
+                y += 38;
+
+                const aGap = 18;
+                const aW = (W - pad * 2 - aGap) / 2;
+                const aH = 112;
+                awards.forEach((aw, idx) => {
+                    const col = idx % 2;
+                    const row = Math.floor(idx / 2);
+                    const ax = pad + col * (aW + aGap);
+                    const ay = y + row * (aH + aGap);
+
+                    _roundRect(ctx, ax, ay, aW, aH, 20);
+                    ctx.fillStyle = 'rgba(30, 41, 59, 0.72)';
+                    ctx.fill();
+                    ctx.strokeStyle = 'rgba(167, 139, 250, 0.30)';
+                    ctx.lineWidth = 2;
+                    ctx.stroke();
+
+                    ctx.textAlign = 'left';
+                    ctx.font = `800 18px ${fontStack}`;
+                    ctx.fillStyle = '#c4b5fd';
+                    ctx.fillText(_fitCanvasText(ctx, `${aw.emoji}  ${aw.title.toUpperCase()}`, aW - 36), ax + 22, ay + 34);
+
+                    ctx.font = `900 28px ${fontStack}`;
+                    ctx.fillStyle = '#ffffff';
+                    ctx.fillText(_fitCanvasText(ctx, aw.name, aW - 36), ax + 22, ay + 70);
+
+                    ctx.font = `600 18px ${fontStack}`;
+                    ctx.fillStyle = '#94a3b8';
+                    ctx.fillText(_fitCanvasText(ctx, aw.desc, aW - 36), ax + 22, ay + 98);
+                });
+            }
+
+            // 7. Footer
+            ctx.textAlign = 'center';
+            ctx.font = `700 20px ${fontStack}`;
+            ctx.fillStyle = '#64748b';
+            const footerExtras = [];
+            if (s.draft_pours > 0) footerExtras.push(`🍺 ${s.draft_pours} Drafts`);
+            if (s.shot_count > 0) footerExtras.push(`🥃 ${s.shot_count} Shots`);
+            if (s.round_count > 0) footerExtras.push(`🔥 ${s.round_count} Group ${s.round_count === 1 ? 'Round' : 'Rounds'}`);
+            const footerLine = footerExtras.length > 0
+                ? `${footerExtras.join('  •  ')}   |   Basement Bar`
+                : 'Basement Bar  •  See you next round!';
+            ctx.fillText(footerLine, W / 2, H - 56);
+        }
+
+        function downloadRecapImage() {
+            const canvas = document.getElementById('recap-canvas');
+            if (!canvas || !currentRecapData) return;
+            const link = document.createElement('a');
+            link.download = `basement-bar-recap-${currentRecapData.date || 'tonight'}.png`;
+            link.href = canvas.toDataURL('image/png');
+            link.click();
+        }
+
+        function _flashButtonText(btnId, tempText) {
+            const btn = document.getElementById(btnId);
+            if (!btn) return;
+            const orig = btn.dataset.origText || btn.textContent;
+            btn.dataset.origText = orig;
+            btn.textContent = tempText;
+            setTimeout(() => { btn.textContent = orig; }, 2000);
+        }
+
+        function copyRecapImage() {
+            const canvas = document.getElementById('recap-canvas');
+            if (!canvas || !currentRecapData) return;
+            if (!navigator.clipboard || typeof ClipboardItem === 'undefined') {
+                alert('Your browser does not support direct image copy — click "📸 Save PNG" instead!');
+                return;
+            }
+            canvas.toBlob(async (blob) => {
+                if (!blob) return;
+                try {
+                    await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+                    _flashButtonText('recap-copy-img-btn', '✅ Copied!');
+                } catch (err) {
+                    alert('Clipboard image copy was blocked (usually requires HTTPS). Click "📸 Save PNG" to download and drop it in Discord/group chat!');
+                }
+            }, 'image/png');
+        }
+
+        function copyRecapText() {
+            if (!currentRecapData || !currentRecapData.summary) return;
+            const s = currentRecapData.summary;
+            const lines = [
+                `🍺 **BASEMENT BAR — LAST CALL RECAP**`,
+                `📅 ${currentRecapData.date_label || currentRecapData.date}`,
+                '',
+                `🍻 **${s.total_drinks}** pours  •  👥 **${s.unique_guests}** guests  •  🔥 **${(s.total_cals || 0).toLocaleString()}** cal`,
+            ];
+            if (s.peak_hour) lines.push(`⏰ Peak Hour: **${s.peak_hour.label}** (${s.peak_hour.count} pours)`);
+            if (s.mvp) lines.push(`🏆 Night's MVP: **${s.mvp.name}** (${s.mvp.desc})`);
+            if ((s.leaderboard || []).length > 0) {
+                lines.push('', '📊 **Top Drinkers**');
+                const medals = ['🥇', '🥈', '🥉', '4.', '5.'];
+                s.leaderboard.forEach((r, i) => lines.push(`${medals[i]} ${r.name} — ${r.drinks}`));
+            }
+            if ((s.top_drinks || []).length > 0) {
+                lines.push('', '⭐ **Most Poured**');
+                s.top_drinks.forEach(d => lines.push(`• ${d.name} (${d.count}×)`));
+            }
+            if ((s.awards || []).length > 0) {
+                lines.push('', "🏅 **Night's Awards**");
+                s.awards.forEach(a => lines.push(`${a.emoji} ${a.title}: **${a.name}** (${a.desc})`));
+            }
+            const text = lines.join('\n');
+            navigator.clipboard.writeText(text).then(() => {
+                _flashButtonText('recap-copy-txt-btn', '✅ Copied!');
+            }).catch(() => {
+                prompt('Copy recap text:', text);
+            });
+        }
+
+        function copyRestockList() {
+            if (!currentRecapData || !currentRecapData.restock) return;
+            const r = currentRecapData.restock;
+            const outList = r.out_of_stock || [];
+            const lowList = r.running_low || [];
+            if (outList.length === 0 && lowList.length === 0) {
+                alert('✅ Everything is stocked up!');
+                return;
+            }
+            const lines = [`🛒 Basement Bar Restock List (${currentRecapData.default_date || currentRecapData.date})`];
+            if (outList.length > 0) {
+                lines.push('', 'OUT OF STOCK:');
+                outList.forEach(i => lines.push(`- ${i.name} (${i.container || i.category})`));
+            }
+            if (lowList.length > 0) {
+                lines.push('', 'RUNNING LOW:');
+                lowList.forEach(i => {
+                    const qty = i.pct !== null && (i.container === 'Draft' || i.container === 'Liquor' || i.category === 'Wine') ? `${i.pct}% left` : `${i.current} left`;
+                    lines.push(`- ${i.name} (${qty})`);
+                });
+            }
+            const text = lines.join('\n');
+            navigator.clipboard.writeText(text).then(() => {
+                _flashButtonText('recap-copy-restock-btn', '✅ Copied!');
+            }).catch(() => {
+                prompt('Copy restock list:', text);
+            });
+        }
+
         document.addEventListener('keydown', (e) => {
             if (e.key === 'Escape') {
                 if (swapKegItemId !== null) closeSwapKegModal();
@@ -3758,6 +4389,7 @@
                 if (btRoundModalOpen) closeBartenderRoundModal();
                 if (mergeSourceGuest !== null) closeMergeGuestModal();
                 if (editingGuestDeviceId !== null) closeEditGuestModal();
+                if (nightRecapModalOpen) closeNightRecapModal();
             }
         });
 
